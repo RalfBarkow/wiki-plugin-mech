@@ -496,6 +496,17 @@ async function neighbors_emit({ elem, command, args, body, state }) {
   state.api.status(elem, command, `⇒ ${state.neighborhood.length} pages, ${have.length} sites`)
 }
 
+// what this block found now, in place of what it found before; the aspects of other blocks stay
+export function keepAspects({ elem, command, state }, result) {
+  const aspects = (state.aspect ||= [])
+  const at = aspects.findIndex(({ id }) => id == elem.id)
+  const known = at >= 0
+  if (known) aspects.splice(at, 1, ...(result.length ? [{ ...aspects[at], result }] : []))
+  else if (result.length) aspects.push({ id: elem.id, result, source: command })
+  if (!aspects.length) delete state.aspect
+  if (known || result.length) state.api.publishSourceData(elem, 'aspect', aspects.map(({ result }) => result).flat())
+}
+
 function walk_emit({ elem, command, args, state }) {
   if (!('neighborhood' in state))
     return state.api.trouble(elem, `WALK expects state.neighborhood, like from NEIGHBORS.`)
@@ -529,17 +540,8 @@ function walk_emit({ elem, command, args, state }) {
   const nodes = aspects.map(({ graph }) => graph.nodes).flat()
   state.api.status(elem, command, ` ⇒ ${aspects.length} aspects, ${nodes.length} nodes`)
   if (steps.find(({ graph }) => !graph)) state.api.trouble(elem, `WALK skipped sites with no links in sitemaps`)
-  if (aspects.length) {
-    state.aspect = state.aspect || []
-    const obj = state.aspect.find(obj => obj.id == elem.id)
-    if (obj) obj.result = aspects
-    else state.aspect.push({ id: elem.id, result: aspects, source: command })
-    // const item = elem.closest('.item')
-    // item.classList.add('aspect-source')
-    // item.aspectData = () => state.aspect.map(obj => obj.result).flat()
-    state.api.publishSourceData(elem, 'aspect', state.aspect.map(obj => obj.result).flat())
-    if (state.debug) console.log({ command, state: state.aspect })
-  }
+  keepAspects({ elem, command, state }, aspects)
+  if (state.debug) console.log({ command, state: state.aspect })
 }
 
 function tick_emit({ elem, command, args, body, state, initiator }) {

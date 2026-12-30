@@ -151,6 +151,31 @@ describe('discourse', () => {
     const { state } = await mech('NEIGHBORS\nEXTRACT\nTRAVERSE claim')
     expect(state.aspect[0].result[0].graph.rels.length).to.be(3)
   })
+  it('WALK and TRAVERSE leave no earlier graph when they find nothing', async () => {
+    const lines = ['WALK 1 hubs', 'WALK claims', 'TRAVERSE']
+    const { state } = await mech(`NEIGHBORS\nEXTRACT\n${lines.join('\n')}`)
+    const elems = Object.fromEntries(state.aspect.map(({ id, source }) => [source, document.getElementById(id)]))
+    expect(Object.keys(elems)).to.eql(lines)
+    const again = line => blocks[line.split(' ')[0]].emit({ elem: elems[line], command: line, args: [], state })
+    const sources = () => state.aspect.map(({ source }) => source)
+    const shown = () => document.querySelector('.item').aspectData().length
+    const { edges } = state.discourse
+    state.discourse = { edges: [] }
+    again('WALK claims')
+    expect(sources()).to.eql(['WALK 1 hubs', 'TRAVERSE'])
+    expect(shown()).to.be(2)
+    again('TRAVERSE')
+    expect(sources()).to.eql(['WALK 1 hubs'])
+    expect(shown()).to.be(1)
+    state.neighborhood = []
+    again('WALK 1 hubs')
+    expect('aspect' in state).to.be(false) // so SOLO says that it has none
+    expect(shown()).to.be(0)
+    state.discourse = { edges }
+    again('TRAVERSE')
+    expect(sources()).to.eql(['TRAVERSE'])
+    expect(shown()).to.be(1)
+  })
   it('asks for what it needs', async () => {
     for (const op of [
       'EXTRACT',

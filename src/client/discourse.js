@@ -7,7 +7,7 @@
 //   TRAVERSE [role ...]                  follows them from this page
 //
 // Ported from RalfBarkow/wiki, integrations/mech at 1dbedae. None of them runs the blocks indented below it.
-import { blocks } from './blocks.js'
+import { blocks, keepAspects } from './blocks.js'
 import { asSlug, expand as asText } from './mech.js'
 import { Graph } from './graph/graph.js'
 import { walks } from './library.js'
@@ -92,14 +92,6 @@ function edges_emit({ elem, command, args, state }) {
 
 // W A L K   A N D   T R A V E R S E
 
-function publish({ elem, command, state }, aspects) {
-  state.aspect ||= []
-  const obj = state.aspect.find(obj => obj.id == elem.id)
-  if (obj) obj.result = aspects
-  else state.aspect.push({ id: elem.id, result: aspects, source: command })
-  state.api.publishSourceData(elem, 'aspect', state.aspect.map(obj => obj.result).flat())
-}
-
 // api.host has no answer, so the host is asked here
 const pageId = pageObject => `${pageObject.getRemoteSite(location.host) || location.host}+${pageObject.getSlug()}`
 const thisPage = ({ elem, state }) => state.api.lineupAtKey(state.api.thisLineupKey(elem))
@@ -129,7 +121,7 @@ function walk_emit(stuff) {
     })
   const nodes = aspects.map(({ graph }) => graph.nodes).flat()
   state.api.status(elem, command, ` ⇒ ${aspects.length} aspects, ${nodes.length} nodes`)
-  if (aspects.length) publish(stuff, aspects)
+  keepAspects(stuff, aspects)
 }
 
 // breadth-first; a page is found at the site its link names or nowhere, twins elsewhere are only mentioned
@@ -173,6 +165,7 @@ function traverse_emit(stuff) {
   if (roles.includes(undefined)) return state.api.trouble(elem, `TRAVERSE expects roles from ${ROLES.join(', ')}.`)
   const root = pageId(thisPage(stuff))
   const graph = traverse(state.discourse.edges, state.neighborhood, root, roles)
+  keepAspects(stuff, graph.rels.length ? [{ name: command, graph }] : [])
   if (!graph.rels.length) return state.api.trouble(elem, `TRAVERSE found no ${roles.join('/')} links from this page.`)
   const missing = graph.nodes.filter(node => node.type == 'UnresolvedLink').length
   state.api.status(
@@ -180,7 +173,6 @@ function traverse_emit(stuff) {
     command,
     ` ⇒ ${graph.rels.length} relations, ${graph.nodes.length} nodes, ${missing} unresolved`,
   )
-  publish(stuff, [{ name: command, graph }])
 }
 
 Object.assign(blocks, {
