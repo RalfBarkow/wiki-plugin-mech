@@ -135,7 +135,8 @@ describe('a click on ▶', () => {
     page?.remove()
     document.body.insertAdjacentHTML(
       'beforeend',
-      `<div class="page" data-key="k"><div class="item"><div>${format(nest)}</div></div></div>`,
+      `<div class="page" data-key="k"><div class="story">
+        <div class="item mech"><div>${format(nest)}</div></div><div class="item code">code</div></div></div>`,
     )
     page = document.body.lastElementChild
     story = [
@@ -158,6 +159,12 @@ describe('a click on ▶', () => {
   const tick = async () => {
     for (const each of ticks) await each()
     await delay(20)
+  }
+  // as the client does: the text of the page and what is seen of it
+  const codeItem = () => page.querySelector('.item.code')
+  const edit = text => {
+    story[1] = { ...story[1], text }
+    codeItem().textContent = text
   }
   const runLater = async nth => {
     later[nth]()
@@ -231,33 +238,26 @@ describe('a click on ▶', () => {
     expect(later.length).to.be(1)
     expect(ran()).to.be(0)
   })
-  it('is for the code of that moment', async () => {
-    show('TICK 3\n CODE')
-    await click()
-    await tick()
-    expect(ran()).to.be(1)
-    story[1] = { ...story[1], text: story[1].text + ' // changed' }
-    await tick()
-    expect(ran()).to.be(1)
-    show('CLICK\n SLEEP 1\n CODE')
-    await click()
-    story.push({ type: 'code', id: 'd', text: '// added' })
-    await delay(1100)
-    expect(ran()).to.be(0)
-    await click()
-    await delay(1100)
-    expect(ran()).to.be(1)
-  })
-  it('is for the Mech item of that moment', async () => {
-    show('CLICK\n SLEEP 1\n CODE')
-    await click()
-    story[0].text += '\n HELLO'
-    await delay(1100)
-    expect(ran()).to.be(0)
-  })
-  it('ends when the page is closed or drawn again', async () => {
-    const redraw = () => (page.querySelector('.item').innerHTML += '')
-    for (const change of [() => page.remove(), () => page.querySelector('.item').replaceChildren(), redraw]) {
+  const changes = {
+    'code is changed': () => edit(''),
+    'code is changed and changed back': () => {
+      const { text } = story[1]
+      edit('')
+      edit(text)
+    },
+    'code is added': () => codeItem().insertAdjacentHTML('afterend', '<div class="item code"></div>'),
+    'code is moved': () => page.querySelector('.story').prepend(codeItem()),
+    'code is removed': () => codeItem().remove(),
+    'Mech item is opened to edit': () => (page.querySelector('.item.mech').innerHTML = '<textarea></textarea>'),
+    'Mech item is drawn again': () => (page.querySelector('.item.mech').innerHTML += ''),
+    'page is closed': () => page.remove(),
+    'page is closed and opened again': () => {
+      page.remove()
+      document.body.append(page)
+    },
+  }
+  for (const [name, change] of Object.entries(changes)) {
+    it(`ends for good when the ${name}`, async () => {
       show('CLICK\n SLEEP 1\n CODE')
       await click()
       change()
@@ -269,27 +269,72 @@ describe('a click on ▶', () => {
       change()
       await tick()
       expect(ran()).to.be(1)
-    }
+    })
+  }
+  it('goes on when something else on the page changes', async () => {
+    show('CLICK\n SLEEP 1\n CODE')
+    await click()
+    page.querySelector('.story').insertAdjacentHTML('beforeend', '<div class="item paragraph">x</div>')
+    page.querySelector('.item.paragraph').textContent = 'y'
+    await delay(1100)
+    expect(ran()).to.be(1)
   })
-  it('is checked again after the code was loaded', async () => {
+  it('runs the code of that moment, whatever the page says by then', async () => {
+    show('CLICK\n SLEEP 1\n CODE')
+    await click()
+    story[1] = { ...story[1], text: 'export default () => { globalThis.runs = 9 }' } // seen by no one
+    await delay(1100)
+    expect(ran()).to.be(1)
+  })
+  it('that has ended loads no code', async () => {
+    show('CLICK\n CODE\n LATER\n  CODE')
+    edit('globalThis.runs += 10; export default () => {}')
+    await click()
+    expect(ran()).to.be(10)
+    edit(story[1].text + '// other')
+    show('CLICK\n SLEEP 1\n CODE')
+    edit('globalThis.runs += 100; export default () => {}')
+    await click()
+    edit(story[1].text)
+    await delay(1100)
+    expect(ran()).to.be(0)
+  })
+  it('that ends while code is loaded calls none of it', async () => {
     show('CLICK\n CODE')
     page.querySelector('button').click()
-    story[1] = { ...story[1], text: '' }
+    edit(story[1].text)
     await delay(20)
     expect(ran()).to.be(0)
   })
-  it('on a file is one of its own', async () => {
-    show('CLICK\n FILE txt\n  CODE')
-    global.fetch = async () => ({ text: async () => 'text' })
-    const nest = tree(['CLICK', ' FILE txt', '  CODE'], [], 0)
-    page.querySelector('.item').innerHTML = `<div>${format(nest)}</div>`
+  describe('goes on with the file chosen below it', () => {
+    const choose = async () => {
+      page.querySelector('[data-choice]').click()
+      await delay(20)
+    }
+    before(() => {
+      global.fetch = async () => ({ text: async () => 'text' })
+    })
     const assets = [{ id: 'a', result: { 'pages/x': { '/assets': ['x.txt'] } } }]
-    run(nest, { context: { itemId: 'i' }, assets, api })
-    await click()
-    await delay(20)
-    page.querySelector('[data-choice]').click()
-    await delay(20)
-    expect(ran()).to.be(1)
+    it('once', async () => {
+      show('CLICK\n FILE txt\n  CODE', { assets })
+      await click()
+      const choice = page.querySelector('[data-choice]')
+      await choose()
+      expect(ran()).to.be(1)
+      choice.click()
+      await delay(20)
+      expect(ran()).to.be(1)
+      await click()
+      await choose()
+      expect(ran()).to.be(2)
+    })
+    it('unless the code was changed and changed back before', async () => {
+      show('CLICK\n FILE txt\n  CODE', { assets })
+      await click()
+      changes['code is changed and changed back']()
+      await choose()
+      expect(ran()).to.be(0)
+    })
   })
 })
 

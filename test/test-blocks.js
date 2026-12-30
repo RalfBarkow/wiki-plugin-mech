@@ -26,7 +26,7 @@ const api = {
     this.handler.apply(null, [event])
   },
   element(key) {
-    return { key, isConnected: true }
+    return `element ${key}`
   },
   jfetch(url) {
     this.log.push(`fetch ${url}`)
@@ -120,7 +120,7 @@ const api = {
   log: [],
   files: [],
   handler: null,
-  lineup: [{ key: 'here', page: { getRawPage: () => ({ story: [] }) } }],
+  lineup: [],
 }
 
 ;(function () {

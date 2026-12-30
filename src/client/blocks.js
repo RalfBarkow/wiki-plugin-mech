@@ -223,32 +223,54 @@ export function ago(then, now = Date.now()) {
   return `${sign}${year} years`
 }
 
-// what CODE would run now, and the Mech item that asks for it
-function codeAt(elem, state) {
-  const story = state.api.lineupAtKey(state.api.thisLineupKey(elem)).getRawPage().story
-  return JSON.stringify(story.filter(item => item.type == 'code' || item.id == state.context?.itemId))
+// The permission that one click on ▶ gives, handed on as initiator to all it starts. It holds the code of that
+// moment. It ends for good with the last of what the click started, or as soon as the page is closed or
+// a Mech or Code item in it is changed or drawn again.
+function permit(elem, state) {
+  const permission = {
+    code: '',
+    holds: 0,
+    ended: false,
+    end: () => (permission.ended = true),
+    valid: () => !permission.ended,
+  }
+  const page = elem.closest?.('.page')
+  if (!page) return permission
+  const { story } = state.api.lineupAtKey(state.api.thisLineupKey(elem)).getRawPage()
+  permission.code = story
+    .filter(item => item.type == 'code')
+    .map(item => item.text)
+    .join('\n')
+  const ends = ({ target, addedNodes, removedNodes }) =>
+    (target.nodeType == 1 ? target : target.parentElement)?.closest('.item.code') ||
+    [...addedNodes, ...removedNodes].some(node => node.contains(elem) || node.matches?.('.item.code'))
+  const look = records => records.some(ends) && permission.end()
+  const watch = new window.MutationObserver(look)
+  // the page itself, and what it may be removed with
+  watch.observe(page, { childList: true, characterData: true, subtree: true })
+  for (let node = page.parentNode; node; node = node.parentNode) watch.observe(node, { childList: true })
+  permission.end = () => {
+    permission.ended = true
+    watch.disconnect()
+  }
+  permission.valid = () => {
+    look(watch.takeRecords()) // what changed just now
+    return !permission.ended
+  }
+  return permission
 }
 
-// One click on ▶, handed on as initiator to all it starts. It lets CODE run until the last of that has ended,
-// as long as the page stays open, is not drawn again and has the same code.
-function initiate(elem, state) {
-  return { elem, code: codeAt(elem, state), holds: 0, ended: false }
-}
-
-function hold(initiator) {
-  if (!initiator) return () => {}
-  initiator.holds++
+// keeps a permission until the answered function is called
+function hold(permission) {
+  let held = !!permission
+  if (held) permission.holds++
   return () => {
-    if (!--initiator.holds) initiator.ended = true
+    if (held && !--permission.holds) permission.end()
+    held = false
   }
 }
 
-function allows(initiator, elem, state) {
-  return elem.isConnected && initiator.elem.isConnected && initiator.code == codeAt(elem, state)
-}
-
 export async function run(nest, state, initiator) {
-  if (initiator?.ended) initiator = undefined
   const release = hold(initiator)
   try {
     await runAll(nest, state, initiator)
@@ -284,7 +306,7 @@ function click_emit({ elem, body, state }) {
   state.api.button(elem, '▶', event => {
     state.api.reset(elem)
     state.debug = event.shiftKey
-    run(body, state, initiate(elem, state))
+    run(body, state, permit(elem, state))
   })
 }
 
@@ -533,7 +555,7 @@ function tick_emit({ elem, command, args, body, state, initiator }) {
   } else ready()
 
   function ready() {
-    state.api.button(elem, '▶', event => start(event, initiate(elem, state)))
+    state.api.button(elem, '▶', event => start(event, permit(elem, state)))
   }
   function status(ticks) {
     state.api.status(elem, command, ` ⇒ ${ticks} remaining`)
@@ -547,12 +569,15 @@ function tick_emit({ elem, command, args, body, state, initiator }) {
     const release = hold(by)
     clock = state.api.ticker(async () => {
       if (state.debug) console.log({ tick: state.tick, count })
-      if (elem.isConnected && 'tick' in state && --state.tick >= 0) {
+      if ('tick' in state && --state.tick >= 0) {
         status(state.tick)
-        await run(body, state, by).catch(err => {
+        try {
+          await run(body, state, by)
+        } catch (err) {
           release() // the ticker stops here
           throw err
-        })
+        }
+        if (!state.tick) release() // that was the last, or UNTIL stopped it
       } else {
         clock = clock.api.stop()
         release()
@@ -649,10 +674,10 @@ function file_emit({ elem, command, args, body, state, initiator }) {
           </span>`,
       )
       .join('<br>\n')}</div>`
+  const release = hold(initiator) // until the chosen file has been worked on
   elem.querySelector('.choices').addEventListener('click', event => {
     if (!('choice' in event.target.dataset)) return
     const url = choices[event.target.dataset.choice].url
-    const chosen = initiator && initiate(elem, state) // a click of its own
     // console.log(event.target)
     // console.log(event.target.dataset.file)
     // const url = 'http://ward.dojo.fed.wiki/assets/pages/testing-file-mech/KWIC-list-axe-files.tsv'
@@ -663,8 +688,9 @@ function file_emit({ elem, command, args, body, state, initiator }) {
         state.api.status(elem, command, ` ⇒ ${text.length} bytes`)
         const prop = {}
         prop[suffix] = text
-        run(body, Object.assign(prop, state), chosen)
+        return run(body, Object.assign(prop, state), initiator)
       })
+      .finally(release)
   })
 }
 
@@ -1194,16 +1220,12 @@ async function print_emit({ elem, command, args, state }) {
 }
 
 async function code_emit({ elem, command, args, body, state, initiator }) {
-  const key = state.api.thisLineupKey(elem)
-  const pageObject = state.api.lineupAtKey(key)
-  const story = pageObject.getRawPage().story
-  const codes = story.filter(item => item.type == 'code')
-  if (!codes) return state.api.trouble(elem, `CODE expects the Code plugin in use on this page.`)
   // only the buttons of CLICK and TICK make an initiator, so nothing runs code by itself
   if (!initiator) return state.api.trouble(elem, `This CODE must be run by CLICK or TICK.`)
-  const changed = `This page has changed since the click. Click again to run its CODE.`
-  if (!allows(initiator, elem, state)) return state.api.trouble(elem, changed)
-  const code = codes.map(item => item.text).join('\n')
+  const { code } = initiator
+  if (!code) return state.api.trouble(elem, `CODE expects the Code plugin in use on this page.`)
+  const ended = `What the click on ▶ allowed has ended. Click again to run this CODE.`
+  if (!initiator.valid()) return state.api.trouble(elem, ended)
   const way = args.length ? args[0] : 'default'
   const api = {
     trouble(message) {
@@ -1233,8 +1255,9 @@ async function code_emit({ elem, command, args, body, state, initiator }) {
     },
   }
   try {
+    // from here on the code runs: what it does while it is loaded can't be stopped
     const module = await import(`data:text/javascript;base64,${btoa(code)}`)
-    if (!allows(initiator, elem, state)) return api.trouble(changed)
+    if (!initiator.valid()) return api.trouble(ended)
     if (!(way in module)) return api.trouble(`Expected export of function "${way}".`)
     const proxy = new Proxy(state, handler)
     const result = await module[way].apply(proxy, args.slice(1))
