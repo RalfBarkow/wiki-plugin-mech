@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "build": "npm run clean; npm run check; npm run test; node --no-warnings scripts/build-client.js",
-    "clean": "rm client/mech.js client/mech.js.map",
+    "clean": "rm -f client/mech.js client/mech.js.map client/discourse.js client/discourse.js.map",
     "format": "prettier --write './**/*.js'",
     "check": "prettier --check ./**/*.js",
     "prettier:format": "prettier --write './**/*.js'",
