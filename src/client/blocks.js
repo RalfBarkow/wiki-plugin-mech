@@ -260,7 +260,7 @@ function hello_emit({ elem, args, state }) {
   state.api.response(elem, world)
 }
 
-async function from_emit({ elem, command, args, body, state }) {
+async function from_emit({ elem, command, args, body, state, initiator }) {
   if (!args[0]) return state.api.trouble(elem, `FROM expects site/slug as way to federated wiki page.`)
   if (!body?.length) return state.api.trouble(elem, `FROM expects indented blocks to follow.`)
   const [a, b] = args[0].split(/\//)
@@ -273,10 +273,10 @@ async function from_emit({ elem, command, args, body, state }) {
     const age = state.api.ago(date)
     state.api.status(elem, command, ` ⇒ ${age} old`)
   }
-  run(body, state)
+  run(body, state, initiator)
 }
 
-function sensor_emit({ elem, command, args, body, state }) {
+function sensor_emit({ elem, command, args, body, state, initiator }) {
   state.api.status(elem, command, '')
   if (!('page' in state)) return state.api.trouble(elem, `Expect "page" as with FROM.`)
   state.api.inspect(elem, 'page', state)
@@ -300,7 +300,7 @@ function sensor_emit({ elem, command, args, body, state }) {
     state.api.status(elem, command, ' ⌛')
     const value = f(avg(Object.values(data)))
     state.temperature = `${value.toFixed(2)}°F`
-    run(body, state)
+    run(body, state, initiator)
   })
 }
 
@@ -315,7 +315,7 @@ function report_emit({ elem, command, args, state }) {
   state.api.report(elem, command, `<div class=report>${asText(value)}</div>`)
 }
 
-function source_emit({ elem, command, args, body, state }) {
+function source_emit({ elem, command, args, body, state, initiator }) {
   if (!(args && args.length)) return state.api.trouble(elem, `Expected Source topic, like "markers" for Map markers.`)
   const topic = args[0]
   const sources = state.api.sourceData(elem, topic)
@@ -328,7 +328,7 @@ function source_emit({ elem, command, args, body, state }) {
   const counts = [count('map'), count('image'), count('frame'), count('assets')].filter(count => count).join(', ')
   state.api.status(elem, command, ' ⇒ ' + counts)
   state[topic] = sources.map(({ id, result }) => ({ id, result }))
-  if (body) run(body, state)
+  if (body) run(body, state, initiator)
 }
 
 function preview_emit({ elem, command, args, state }) {
@@ -524,7 +524,7 @@ function tick_emit({ elem, command, args, body, state, initiator }) {
   }
 }
 
-function until_emit({ elem, command, args, body, state }) {
+function until_emit({ elem, command, args, body, state, initiator }) {
   if (!args.length) return state.api.trouble(elem, `UNTIL expects an argument, a word to stop running.`)
   if (!state.tick) return state.api.trouble(elem, `UNTIL expects to indented below an iterator, like TICKS.`)
   if (!state.aspect) return state.api.trouble(elem, `UNTIL expects "aspect", like from WALK.`)
@@ -540,7 +540,7 @@ function until_emit({ elem, command, args, body, state }) {
           delete state.tick
           // elem.innerHTML += ' done'
           state.api.response(elem, ' done')
-          if (body) run(body, state)
+          if (body) run(body, state, initiator)
           return
         }
 }
@@ -566,7 +566,7 @@ function turn_emit({ elem, command, args, state }) {
   state.api.status(elem, command, ` ⇒ ${state.turtle.direction}°`)
 }
 
-function file_emit({ elem, command, args, body, state }) {
+function file_emit({ elem, command, args, body, state, initiator }) {
   if (!('assets' in state)) return state.api.trouble(elem, `FILE expects state.assets, like from SOURCE assets.`)
   inspect(elem, 'assets', state)
 
@@ -622,7 +622,7 @@ function file_emit({ elem, command, args, body, state }) {
         state.api.status(elem, command, ` ⇒ ${text.length} bytes`)
         const prop = {}
         prop[suffix] = text
-        run(body, Object.assign(prop, state))
+        run(body, Object.assign(prop, state), initiator)
       })
   })
 }
@@ -704,12 +704,12 @@ function random_emit({ elem, command, state }) {
   state.info = infos[one]
 }
 
-function sleep_emit({ elem, command, args, body, state }) {
+function sleep_emit({ elem, command, args, body, state, initiator }) {
   let count = args[0] || '1'
   if (!count.match(/^[1-9][0-9]?$/)) return state.api.trouble(elem, `SLEEP expects seconds from 1 to 99`)
   return new Promise(resolve => {
     if (body)
-      run(body, state).then(result => {
+      run(body, state, initiator).then(result => {
         if (state.debug) console.log(command, 'children', result)
       })
     // elem.innerHTML = command + ` ⇒ ${count} remain`
@@ -728,9 +728,9 @@ function sleep_emit({ elem, command, args, body, state }) {
   })
 }
 
-function together_emit({ elem, command, args, body, state }) {
+function together_emit({ elem, command, args, body, state, initiator }) {
   if (!body) return state.api.trouble(elem, `TOGETHER expects indented commands to run together.`)
-  const children = body.map(child => run([child], state))
+  const children = body.map(child => run([child], state, initiator))
   return Promise.all(children)
 }
 

@@ -60,8 +60,10 @@ describe('CODE', () => {
     const ticks = []
     const ticker = tick => ticks.push(tick) && { api: { stop() {} } }
     const context = { site: 'example.com', slug: 'x', itemId: 'i', title: 'x', page: { journal: [] } }
-    run(nest, { context, ...state, api: { ...api, ticker, showResult() {} } })
+    run(nest, { context, ...state, api: { ...api, ticker, sourceData: () => [], showResult() {} } })
     if (click) page.querySelector('button').click()
+    await delay(20)
+    page.querySelector('[data-choice]')?.click()
     await delay(20)
     for (const tick of ticks) await tick()
     await delay(20)
@@ -97,6 +99,31 @@ describe('CODE', () => {
     }
     await delay(1100) // what waited in SLEEP
     expect(global.ran).to.be(false)
+  })
+  it('runs below any other block once clicked above it', async () => {
+    const aspect = [{ result: [{ name: 'word', graph: { nodes: [{ type: 'word', props: { name: 'word' } }] } }] }]
+    const datalog = { type: 'datalog', text: 'SENSOR word http://example.com' }
+    const assets = [{ id: 'i', result: { 'pages/x': { '/assets': ['x.txt'] } } }]
+    const state = { tick: 1, aspect, page: { title: 'x', story: [datalog] }, assets }
+    global.fetch = async () => ({
+      ok: true,
+      json: async () => ({ story: [datalog], journal: [{ type: 'create', date: 1 }], a: 1 }),
+      text: async () => 'text',
+    })
+    for (const line of [
+      'FROM example.com/x',
+      'SENSOR word',
+      'SOURCE word',
+      'UNTIL word',
+      'FILE txt',
+      'SLEEP 1',
+      'TOGETHER',
+    ]) {
+      const text = `${line}\n  CODE`
+      expect([text, await code(` ${text}`.trim(), { state: { ...state } })]).to.eql([text, false])
+      expect([text, await code(`CLICK\n ${text}`, { state: { ...state } })]).to.eql([text, false])
+      expect([text, await code(`CLICK\n ${text}`, { state: { ...state }, click: true })]).to.eql([text, true])
+    }
   })
 })
 
