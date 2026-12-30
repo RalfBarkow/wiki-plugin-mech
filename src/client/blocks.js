@@ -1157,12 +1157,9 @@ async function code_emit({ elem, command, args, body, state, initiator }) {
   const pageObject = state.api.lineupAtKey(key)
   const story = pageObject.getRawPage().story
   const codes = story.filter(item => item.type == 'code')
-  // a ghost, like from PREVIEW, isn't remote but may hold what another site wrote
-  const ghost = elem.closest('.page').classList.contains('ghost')
-  const owned = window.isOwner && !pageObject.isRemote() && !ghost
   if (!codes) return state.api.trouble(elem, `CODE expects the Code plugin in use on this page.`)
-  if (!(initiator || owned))
-    return state.api.trouble(elem, `This CODE must be run by CLICK or TICK or owned by the logged in user.`)
+  // only the buttons of CLICK and TICK make an initiator, so nothing runs code by itself
+  if (!initiator) return state.api.trouble(elem, `This CODE must be run by CLICK or TICK.`)
   const code = codes.map(item => item.text).join('\n')
   const way = args.length ? args[0] : 'default'
   const api = {

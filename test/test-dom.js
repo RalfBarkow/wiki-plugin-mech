@@ -17,6 +17,7 @@ before(async () => {
     },
   })
   global.document = window.document
+  global.location = window.location
   ;({ api, blocks, run } = await import('../src/client/blocks.js'))
   ;({ tree, format, delay } = await import('../src/client/mech.js'))
 })
@@ -41,39 +42,61 @@ describe('CODE', () => {
   // runs the lines on a page of the lineup, answers what came of it
   async function code(text, { state = {}, isOwner = false, remote = false, ghost = false, click = false } = {}) {
     const nest = tree(text.split('\n'), [], 0)
-    document.body.innerHTML = `<div class="page ${ghost ? 'ghost' : ''}" data-key="k">${format(nest)}</div>`
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<div class="page ${ghost ? 'ghost' : ''}" data-key="k"><div class="item"><div>${format(nest)}</div></div></div>`,
+    )
+    const page = document.body.lastElementChild
     const story = [{ type: 'code', text: 'export default () => { globalThis.ran = true }' }]
-    const pageObject = { getRawPage: () => ({ story }), isRemote: () => remote }
-    global.wiki = { lineup: { atKey: () => pageObject } }
+    const pageObject = { getRawPage: () => ({ story }), isRemote: () => remote, getRemoteSite: () => 'example.com' }
+    global.wiki = {
+      lineup: { atKey: () => pageObject },
+      neighborhoodObject: { sites: {} },
+      dialog() {},
+      doInternalLink() {},
+    }
     window.isOwner = isOwner
     global.ran = false
     const ticks = []
     const ticker = tick => ticks.push(tick) && { api: { stop() {} } }
-    run(nest, { ...state, api: { ...api, ticker } })
-    if (click) document.querySelector('button').click()
+    const context = { site: 'example.com', slug: 'x', itemId: 'i', title: 'x', page: { journal: [] } }
+    run(nest, { context, ...state, api: { ...api, ticker, showResult() {} } })
+    if (click) page.querySelector('button').click()
     await delay(20)
     for (const tick of ticks) await tick()
     await delay(20)
     return global.ran
   }
-  it('runs by itself on a page of the logged in owner', async () => {
-    expect(await code('CODE', { isOwner: true })).to.be(true)
-    expect(await code('CODE')).to.be(false)
-    expect(await code('CODE', { isOwner: true, remote: true })).to.be(false)
-  })
-  it('waits for a click on a ghost', async () => {
-    expect(await code('CODE', { isOwner: true, ghost: true })).to.be(false)
-    expect(await code('CLICK\n CODE', { isOwner: true, ghost: true, click: true })).to.be(true)
-  })
-  it('runs in CLICK and TICK once clicked', async () => {
-    for (const text of ['CLICK\n CODE', 'TICK 2\n CODE']) {
-      expect(await code(text, { remote: true })).to.be(false)
-      expect(await code(text, { remote: true, click: true })).to.be(true)
+  it('waits for a click, on a page of the logged in owner too', async () => {
+    for (const place of [{}, { remote: true }, { ghost: true }]) {
+      expect(await code('CODE', { ...place, isOwner: true })).to.be(false)
+      expect(await code('CODE', place)).to.be(false)
+      expect(await code('CLICK\n CODE', { ...place, isOwner: true })).to.be(false)
+      expect(await code('CLICK\n CODE', { ...place, click: true })).to.be(true)
     }
-    expect(await code('CLICK\n TICK 2\n  CODE', { state: { tick: 1 }, remote: true, click: true })).to.be(true)
   })
-  it('waits for a click in a TICK that started by itself', async () => {
-    expect(await code('TICK 2\n CODE', { state: { tick: 1 }, remote: true })).to.be(false)
+  it('runs in TICK once clicked', async () => {
+    expect(await code('TICK 2\n CODE')).to.be(false)
+    expect(await code('TICK 2\n CODE', { click: true })).to.be(true)
+    expect(await code('CLICK\n TICK 2\n  CODE', { state: { tick: 1 }, click: true })).to.be(true)
+  })
+  it('is not started by any other block', async () => {
+    const aspect = [{ result: [{ graph: { nodes: [{ type: 'word', props: { name: 'word' } }] } }] }]
+    const state = { tick: 1, aspect, page: { title: 'x', story: [] }, items: [], assets: [], tsv: '' }
+    window.open = () => ({ location: { pathname: '/plugins/solo/dialog/' }, postMessage() {} })
+    global.$ = () => ({ on() {}, data: () => state.page })
+    global.fetch = async () => ({
+      ok: true,
+      json: async () => ({ mech: [], state, story: [], journal: [{ type: 'create', date: 1 }] }),
+    })
+    const args = { TICK: '2', SLEEP: '1', FROM: 'example.com/x', GET: 'example.com', PREVIEW: 'page' }
+    for (const op of Object.keys(blocks)) {
+      const line = `${op} ${args[op] || 'word'}`
+      for (const text of [`${line}\n CODE`, `${line}\nCODE`, `${line}\nTICK 2\n CODE`, `TICK 2\n ${line}\n  CODE`])
+        expect([text, await code(text, { state: { ...state }, isOwner: true })]).to.eql([text, false])
+    }
+    await delay(1100) // what waited in SLEEP
+    expect(global.ran).to.be(false)
   })
 })
 
