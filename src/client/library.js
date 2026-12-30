@@ -527,51 +527,6 @@ export function apply(page, action) {
   page.journal.push(action)
 }
 
-// adapted from Solo client
-
-export function soloListener(event) {
-  if (!event.data) return
-  const { data } = event
-  if (data?.action == 'publishSourceData' && data?.name == 'aspect') {
-    if (wiki.debug) console.log('soloListener - source update', { event, data })
-    return
-  }
-
-  // only continue if event is from a solo popup.
-  // events from a popup window will have an opener
-  // ensure that the popup window is one of ours
-
-  if (!event.source.opener || event.source.location.pathname !== '/plugins/solo/dialog/') {
-    if (wiki.debug) {
-      console.log('soloListener - not for us', { event })
-    }
-    return
-  }
-  if (wiki.debug) {
-    console.log('soloListener - ours', { event })
-  }
-
-  const { action, keepLineup = false, pageKey = null, title = null, context = null, page = null } = data
-
-  let $page = null
-  if (pageKey != null) {
-    $page = keepLineup ? null : $('.page').filter((i, el) => $(el).data('key') == pageKey)
-  }
-
-  switch (action) {
-    case 'doInternalLink':
-      wiki.pageHandler.context = context
-      wiki.doInternalLink(title, $page)
-      break
-    case 'showResult':
-      const options = keepLineup ? {} : { $page }
-      wiki.showResult(wiki.newPage(page), options)
-      break
-    default:
-      console.error({ where: 'soloListener', message: 'unknown action', data })
-  }
-}
-
 // adapted from wiki-plugin-markdown
 const renderer = new marked.Renderer()
 // renderer.link = ({ href, title, tokens }) => {

@@ -1,5 +1,5 @@
-import { soloListener, apply, requestSourceData, dotify, walks, kwic, md } from './library.js'
-import { uniq, delay, asSlug, expand as asText } from './mech.js'
+import { apply, requestSourceData, dotify, walks, kwic, md } from './library.js'
+import { uniq, asSlug, expand as asText } from './mech.js'
 import { Graph } from './graph/graph.js'
 import DOMPurify from 'dompurify'
 
@@ -496,6 +496,17 @@ async function neighbors_emit({ elem, command, args, body, state }) {
   state.api.status(elem, command, `⇒ ${state.neighborhood.length} pages, ${have.length} sites`)
 }
 
+// what this block found now, in place of what it found before; the aspects of other blocks stay
+export function keepAspects({ elem, command, state }, result) {
+  const aspects = (state.aspect ||= [])
+  const at = aspects.findIndex(({ id }) => id == elem.id)
+  const known = at >= 0
+  if (known) aspects.splice(at, 1, ...(result.length ? [{ ...aspects[at], result }] : []))
+  else if (result.length) aspects.push({ id: elem.id, result, source: command })
+  if (!aspects.length) delete state.aspect
+  if (known || result.length) state.api.publishSourceData(elem, 'aspect', aspects.map(({ result }) => result).flat())
+}
+
 function walk_emit({ elem, command, args, state }) {
   if (!('neighborhood' in state))
     return state.api.trouble(elem, `WALK expects state.neighborhood, like from NEIGHBORS.`)
@@ -529,17 +540,8 @@ function walk_emit({ elem, command, args, state }) {
   const nodes = aspects.map(({ graph }) => graph.nodes).flat()
   state.api.status(elem, command, ` ⇒ ${aspects.length} aspects, ${nodes.length} nodes`)
   if (steps.find(({ graph }) => !graph)) state.api.trouble(elem, `WALK skipped sites with no links in sitemaps`)
-  if (aspects.length) {
-    state.aspect = state.aspect || []
-    const obj = state.aspect.find(obj => obj.id == elem.id)
-    if (obj) obj.result = aspects
-    else state.aspect.push({ id: elem.id, result: aspects, source: command })
-    // const item = elem.closest('.item')
-    // item.classList.add('aspect-source')
-    // item.aspectData = () => state.aspect.map(obj => obj.result).flat()
-    state.api.publishSourceData(elem, 'aspect', state.aspect.map(obj => obj.result).flat())
-    if (state.debug) console.log({ command, state: state.aspect })
-  }
+  keepAspects({ elem, command, state }, aspects)
+  if (state.debug) console.log({ command, state: state.aspect })
 }
 
 function tick_emit({ elem, command, args, body, state, initiator }) {
@@ -1009,29 +1011,11 @@ async function solo_emit({ elem, command, state }) {
   // elem.innerHTML += ` ⇒ ${todo.length} sources, ${aspects} aspects`
   state.api.status(elem, command, ` ⇒ ${todo.length} sources, ${aspects} aspects`)
 
-  // from Solo plugin, client/solo.js
-  const pageKey = elem.closest('.page').dataset.key
-  const doing = { type: 'batch', sources: todo, pageKey }
-  // console.log({ pageKey, doing })
-
-  if (typeof window.soloListener == 'undefined' || window.soloListener == null) {
-    console.log('**** Adding solo listener')
-    window.soloListener = soloListener
-    window.addEventListener('message', soloListener)
-  }
-
-  await delay(750)
-  const popup = window.open('/plugins/solo/dialog/#', 'solo', 'popup,height=720,width=1280')
-  if (popup.location.pathname != '/plugins/solo/dialog/') {
-    console.log('launching new dialog')
-    popup.addEventListener('load', event => {
-      console.log('launched and loaded')
-      popup.postMessage(doing, window.origin)
-    })
-  } else {
-    console.log('reusing existing dialog')
-    popup.postMessage(doing, window.origin)
-  }
+  // the Solo plugin opens the dialog and answers its clicks
+  const solo = await wiki.getPlugin('solo')
+  if (!solo?.show)
+    return state.api.trouble(elem, `SOLO expects a Solo plugin on this wiki that can show aspects from Mech.`)
+  solo.show({ type: 'batch', sources: todo, pageKey: elem.closest('.page').dataset.key })
 }
 
 function popup_emit({ elem, args, state }) {

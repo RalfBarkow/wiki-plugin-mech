@@ -2,7 +2,9 @@
 status
 assets
 client/mech.js
+client/discourse.js
 client/mech.js.map
+client/discourse.js.map
 coverage
 node_modules
 npm-debug.log

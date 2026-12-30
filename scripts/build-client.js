@@ -6,7 +6,7 @@ const version = packJSON.version
 const now = new Date()
 
 let results = await esbuild.build({
-  entryPoints: ['src/client/mech.js'],
+  entryPoints: ['src/client/mech.js', 'src/client/discourse.js'],
   bundle: true,
   banner: {
     js: `/* wiki-plugin-mech - ${version} - ${now.toUTCString()} */`,
@@ -15,7 +15,7 @@ let results = await esbuild.build({
   sourcemap: true,
   logLevel: 'info',
   metafile: true,
-  outfile: 'client/mech.js',
+  outdir: 'client',
 })
 
 await fs.writeFile('meta-client.json', JSON.stringify(results.metafile))
