@@ -33,7 +33,7 @@ describe('text from a page stays text', () => {
   it('inspect shows its key', () => {
     const look = { classList: { add() {} }, dataset: {}, querySelector: () => ({ addEventListener() {} }) }
     global.document = { createElement: () => look }
-    const div = { querySelector: () => null, insertAdjacentElement() {} }
+    const div = { querySelectorAll: () => [], insertAdjacentElement() {} }
     api.inspect({ previousElementSibling: div }, markup, { debug: true })
     plain(look.innerHTML)
   })

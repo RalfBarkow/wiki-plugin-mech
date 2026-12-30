@@ -1,6 +1,7 @@
 import { soloListener, apply, requestSourceData, dotify, walks, kwic, md } from './library.js'
 import { uniq, delay, asSlug, expand as asText } from './mech.js'
 import { Graph } from './graph/graph.js'
+import DOMPurify from 'dompurify'
 
 // https://github.com/nrn/universal-ticker
 import ticker from 'universal-ticker'
@@ -43,7 +44,7 @@ export function inspect(elem, key, state) {
   const div = elem.previousElementSibling
   if (state.debug) {
     elem['sample-' + key] = state[key] // proper lifetime and indirection
-    let look = div.querySelector(`.look[data-key="${key}"]`)
+    let look = [...div.querySelectorAll('.look')].find(look => look.dataset.key === key)
     if (!look) {
       look = document.createElement('div')
       look.classList.add('look')
@@ -1024,9 +1025,9 @@ async function print_emit({ elem, command, args, state }) {
         const list = hits[what]
           .filter(uniq)
           .sort()
-          .map(slug => `[[${slug}]]`)
+          .map(slug => `[[${asText(slug)}]]`)
           .join('\n')
-        details.push(`<details><summary>${what} × ${hits[what].length}</summary>
+        details.push(`<details><summary>${asText(what)} × ${hits[what].length}</summary>
           <pre>${list}</pre></details>`)
       }
       items.push({ type: 'markdown', text: `# ${heading}\n${explain[counter] || ''}`, id: hash(heading) })
@@ -1070,11 +1071,28 @@ async function print_emit({ elem, command, args, state }) {
 
   async function output(slugs, section) {
     const style = `style="width:640px"`
-    const expand = text => {
-      return text
-        .replaceAll(/\[\[(.*?)\]\]/g, (m, p1) => `<a href="#${asSlug(p1)}">${p1}</a>`)
-        .replaceAll(/\[.*? (.*?)\]/g, (m, p1) => `<i>${p1}</i>`)
-    }
+    // plain text: every piece is shown as text, only our own links are markup
+    const odd = (on, off) => (part, i) => (i % 2 ? on(part) : off(part))
+    const italic = text => `<i>${asText(text)}</i>`
+    const link = text => `<a href="#${asSlug(text)}">${asText(text)}</a>`
+    const external = text =>
+      text
+        .split(/\[.*? (.*?)\]/)
+        .map(odd(italic, asText))
+        .join('')
+    const plain = text =>
+      String(text ?? '')
+        .split(/\[\[(.*?)\]\]/)
+        .map(odd(link, external))
+        .join('')
+    // markup: intended html is kept, cleaned after the links are in place
+    const clean = html =>
+      DOMPurify.sanitize(
+        html
+          .replaceAll(/\[\[(.*?)\]\]/g, (m, p1) => `<a href="#${asSlug(p1)}">${p1}</a>`)
+          .replaceAll(/\[.*? (.*?)\]/g, (m, p1) => `<i>${p1}</i>`),
+        { FORBID_TAGS: ['style', 'form'] },
+      )
     for (const slug of slugs) {
       const info = neighborhood.find(info => info.slug == slug)
       if (!info) {
@@ -1090,7 +1108,7 @@ async function print_emit({ elem, command, args, state }) {
       }
       if (way == 'outline')
         print.push(
-          `<p id="${info.slug}" ${style}"><b title="${info.domain}">${info.title}</b> -- ${expand(info.synopsis)}</p>`,
+          `<p id="${asText(info.slug)}" ${style}><b title="${asText(info.domain)}">${asText(info.title)}</b> -- ${plain(info.synopsis)}</p>`,
         )
       else {
         const where = slugs.indexOf(slug) + 1
@@ -1098,23 +1116,23 @@ async function print_emit({ elem, command, args, state }) {
         try {
           console.log(info.domain, info.title)
           const page = await state.api.jfetch(`//${info.domain}/${info.slug}.json`)
-          print.push(`<section id="${info.slug}"><h3 title="${info.domain}">${info.title}</h3>`)
+          print.push(`<section id="${asText(info.slug)}"><h3 title="${asText(info.domain)}">${asText(info.title)}</h3>`)
           for (const item of page.story) {
             if (item.type != 'paragraph') count(tally.wishes, item.type, slug)
             explain.wishes =
               'Items of type "paragraph" are expected. Types "markdown" and "html" may show without revision. The remainder appear as only a one-line note.'
             switch (item.type) {
               case 'paragraph':
-                print.push(`<p ${style}>${expand(item.text)}</p>`)
+                print.push(`<p ${style}>${plain(item.text)}</p>`)
                 break
               case 'markdown':
-                print.push(expand(md(item.text)))
+                print.push(clean(md(item.text)))
                 break
               case 'html':
-                print.push(`<p ${style}>${expand(state.api.closeTags(item.text))}</p>`)
+                print.push(`<p ${style}>${clean(state.api.closeTags(item.text))}</p>`)
                 break
               default:
-                print.push(`<p ${style}>Item type "${item.type}" omitted.</p>`)
+                print.push(`<p ${style}>Item type "${asText(item.type)}" omitted.</p>`)
             }
           }
           for (const action of page.journal) {
