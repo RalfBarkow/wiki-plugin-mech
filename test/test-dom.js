@@ -54,6 +54,7 @@ describe('CODE', () => {
       neighborhoodObject: { sites: {} },
       dialog() {},
       doInternalLink() {},
+      getPlugin: async () => ({ show() {} }),
     }
     window.isOwner = isOwner
     global.ran = false
@@ -85,7 +86,6 @@ describe('CODE', () => {
   it('is not started by any other block', async () => {
     const aspect = [{ result: [{ graph: { nodes: [{ type: 'word', props: { name: 'word' } }] } }] }]
     const state = { tick: 1, aspect, page: { title: 'x', story: [] }, items: [], assets: [], tsv: '' }
-    window.open = () => ({ location: { pathname: '/plugins/solo/dialog/' }, postMessage() {} })
     global.$ = () => ({ on() {}, data: () => state.page })
     global.fetch = async () => ({
       ok: true,
@@ -335,6 +335,40 @@ describe('a click on ▶', () => {
       await choose()
       expect(ran()).to.be(0)
     })
+  })
+})
+
+describe('SOLO', () => {
+  async function solo(plugin) {
+    document.body.innerHTML = '<div class="page" data-key="k"><p></p></div>'
+    const elem = document.querySelector('p')
+    const troubles = []
+    const opened = []
+    window.open = url => opened.push(url) && { location: {}, addEventListener() {} }
+    global.wiki = { getPlugin: async name => (name == 'solo' ? plugin : undefined) }
+    const state = {
+      api: { ...api, trouble: (elem, message) => troubles.push(message) },
+      aspect: [{ id: 'a', source: 'WALK', result: [{ name: 'x', graph: { nodes: [], rels: [] } }] }],
+    }
+    await blocks.SOLO.emit({ elem, command: 'SOLO', args: [], state })
+    expect(opened).to.eql([])
+    expect(window.soloListener).to.be(undefined)
+    return { troubles, elem, state }
+  }
+  it('hands its aspects to the Solo plugin', async () => {
+    const shown = []
+    const { troubles, elem, state } = await solo({ show: batch => shown.push(batch) })
+    expect(troubles).to.eql([])
+    expect(shown).to.eql([
+      { type: 'batch', pageKey: 'k', sources: [{ source: 'WALK', aspects: state.aspect[0].result }] },
+    ])
+    expect(elem.textContent).to.contain('1 sources, 1 aspects')
+  })
+  it('says so when the Solo plugin is missing or too old', async () => {
+    for (const plugin of [undefined, { emit() {} }]) {
+      const { troubles } = await solo(plugin)
+      expect(troubles).to.eql(['SOLO expects a Solo plugin on this wiki that can show aspects from Mech.'])
+    }
   })
 })
 

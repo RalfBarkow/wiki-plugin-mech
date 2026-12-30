@@ -1,5 +1,5 @@
-import { soloListener, apply, requestSourceData, dotify, walks, kwic, md } from './library.js'
-import { uniq, delay, asSlug, expand as asText } from './mech.js'
+import { apply, requestSourceData, dotify, walks, kwic, md } from './library.js'
+import { uniq, asSlug, expand as asText } from './mech.js'
 import { Graph } from './graph/graph.js'
 import DOMPurify from 'dompurify'
 
@@ -1009,29 +1009,11 @@ async function solo_emit({ elem, command, state }) {
   // elem.innerHTML += ` ⇒ ${todo.length} sources, ${aspects} aspects`
   state.api.status(elem, command, ` ⇒ ${todo.length} sources, ${aspects} aspects`)
 
-  // from Solo plugin, client/solo.js
-  const pageKey = elem.closest('.page').dataset.key
-  const doing = { type: 'batch', sources: todo, pageKey }
-  // console.log({ pageKey, doing })
-
-  if (typeof window.soloListener == 'undefined' || window.soloListener == null) {
-    console.log('**** Adding solo listener')
-    window.soloListener = soloListener
-    window.addEventListener('message', soloListener)
-  }
-
-  await delay(750)
-  const popup = window.open('/plugins/solo/dialog/#', 'solo', 'popup,height=720,width=1280')
-  if (popup.location.pathname != '/plugins/solo/dialog/') {
-    console.log('launching new dialog')
-    popup.addEventListener('load', event => {
-      console.log('launched and loaded')
-      popup.postMessage(doing, window.origin)
-    })
-  } else {
-    console.log('reusing existing dialog')
-    popup.postMessage(doing, window.origin)
-  }
+  // the Solo plugin opens the dialog and answers its clicks
+  const solo = await wiki.getPlugin('solo')
+  if (!solo?.show)
+    return state.api.trouble(elem, `SOLO expects a Solo plugin on this wiki that can show aspects from Mech.`)
+  solo.show({ type: 'batch', sources: todo, pageKey: elem.closest('.page').dataset.key })
 }
 
 function popup_emit({ elem, args, state }) {

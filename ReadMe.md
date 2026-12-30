@@ -16,6 +16,9 @@ http://mech.fed.wiki/
   page is closed. Opening an item to edit it is enough, and undoing a change doesn't bring the permission back.
 - `CODE` checks it right before it loads the code, and again before it calls the exported function.
 
+Mech notices a change by what is shown on the page. This is no protection for revisions in general: a change to the
+page's data alone, which nobody sees there, does not end the permission. `CODE` then still runs the text of the click.
+
 Loading runs what the code does outside of its functions. Code that has begun is not stopped, not even when the
 permission ends: what it started, such as a timer, goes on.
 
