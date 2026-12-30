@@ -223,13 +223,48 @@ export function ago(then, now = Date.now()) {
   return `${sign}${year} years`
 }
 
+// what CODE would run now, and the Mech item that asks for it
+function codeAt(elem, state) {
+  const story = state.api.lineupAtKey(state.api.thisLineupKey(elem)).getRawPage().story
+  return JSON.stringify(story.filter(item => item.type == 'code' || item.id == state.context?.itemId))
+}
+
+// One click on ▶, handed on as initiator to all it starts. It lets CODE run until the last of that has ended,
+// as long as the page stays open, is not drawn again and has the same code.
+function initiate(elem, state) {
+  return { elem, code: codeAt(elem, state), holds: 0, ended: false }
+}
+
+function hold(initiator) {
+  if (!initiator) return () => {}
+  initiator.holds++
+  return () => {
+    if (!--initiator.holds) initiator.ended = true
+  }
+}
+
+function allows(initiator, elem, state) {
+  return elem.isConnected && initiator.elem.isConnected && initiator.code == codeAt(elem, state)
+}
+
 export async function run(nest, state, initiator) {
+  if (initiator?.ended) initiator = undefined
+  const release = hold(initiator)
+  try {
+    await runAll(nest, state, initiator)
+  } finally {
+    release()
+  }
+}
+
+async function runAll(nest, state, initiator) {
   const scope = nest.slice()
   while (scope.length) {
     const code = scope.shift()
     if ('command' in code) {
       const command = code.command
       const elem = state.api ? state.api.element(code.key) : document.getElementById(code.key)
+      if (!elem) return // the page was closed or drawn again
       const [op, ...args] = code.command.split(/ +/)
       const next = scope[0]
       const body = next && 'command' in next ? null : scope.shift()
@@ -249,7 +284,7 @@ function click_emit({ elem, body, state }) {
   state.api.button(elem, '▶', event => {
     state.api.reset(elem)
     state.debug = event.shiftKey
-    run(body, state, 'click')
+    run(body, state, initiate(elem, state))
   })
 }
 
@@ -295,7 +330,7 @@ function sensor_emit({ elem, command, args, body, state, initiator }) {
   const f = c => (9 / 5) * (c / 16) + 32
   const avg = a => a.reduce((s, e) => s + e, 0) / a.length
   state.api.status(elem, command, ' ⏳')
-  state.api.jfetch(url).then(data => {
+  return state.api.jfetch(url).then(data => {
     if (state.debug) console.log({ sensor, data })
     state.api.status(elem, command, ' ⌛')
     const value = f(avg(Object.values(data)))
@@ -498,7 +533,7 @@ function tick_emit({ elem, command, args, body, state, initiator }) {
   } else ready()
 
   function ready() {
-    state.api.button(elem, '▶', event => start(event, 'tick'))
+    state.api.button(elem, '▶', event => start(event, initiate(elem, state)))
   }
   function status(ticks) {
     state.api.status(elem, command, ` ⇒ ${ticks} remaining`)
@@ -509,13 +544,18 @@ function tick_emit({ elem, command, args, body, state, initiator }) {
     state.debug = event.shiftKey
     state.tick = +count
     status(state.tick)
+    const release = hold(by)
     clock = state.api.ticker(async () => {
       if (state.debug) console.log({ tick: state.tick, count })
-      if ('tick' in state && --state.tick >= 0) {
+      if (elem.isConnected && 'tick' in state && --state.tick >= 0) {
         status(state.tick)
-        await run(body, state, by)
+        await run(body, state, by).catch(err => {
+          release() // the ticker stops here
+          throw err
+        })
       } else {
         clock = clock.api.stop()
+        release()
         state.tick = outertick
         state.api.status(elem, command, '')
         ready()
@@ -612,6 +652,7 @@ function file_emit({ elem, command, args, body, state, initiator }) {
   elem.querySelector('.choices').addEventListener('click', event => {
     if (!('choice' in event.target.dataset)) return
     const url = choices[event.target.dataset.choice].url
+    const chosen = initiator && initiate(elem, state) // a click of its own
     // console.log(event.target)
     // console.log(event.target.dataset.file)
     // const url = 'http://ward.dojo.fed.wiki/assets/pages/testing-file-mech/KWIC-list-axe-files.tsv'
@@ -622,7 +663,7 @@ function file_emit({ elem, command, args, body, state, initiator }) {
         state.api.status(elem, command, ` ⇒ ${text.length} bytes`)
         const prop = {}
         prop[suffix] = text
-        run(body, Object.assign(prop, state), initiator)
+        run(body, Object.assign(prop, state), chosen)
       })
   })
 }
@@ -1160,6 +1201,8 @@ async function code_emit({ elem, command, args, body, state, initiator }) {
   if (!codes) return state.api.trouble(elem, `CODE expects the Code plugin in use on this page.`)
   // only the buttons of CLICK and TICK make an initiator, so nothing runs code by itself
   if (!initiator) return state.api.trouble(elem, `This CODE must be run by CLICK or TICK.`)
+  const changed = `This page has changed since the click. Click again to run its CODE.`
+  if (!allows(initiator, elem, state)) return state.api.trouble(elem, changed)
   const code = codes.map(item => item.text).join('\n')
   const way = args.length ? args[0] : 'default'
   const api = {
@@ -1191,6 +1234,7 @@ async function code_emit({ elem, command, args, body, state, initiator }) {
   }
   try {
     const module = await import(`data:text/javascript;base64,${btoa(code)}`)
+    if (!allows(initiator, elem, state)) return api.trouble(changed)
     if (!(way in module)) return api.trouble(`Expected export of function "${way}".`)
     const proxy = new Proxy(state, handler)
     const result = await module[way].apply(proxy, args.slice(1))
