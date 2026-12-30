@@ -1,5 +1,5 @@
 // Inspect and PRINT against a real DOM, text from pages included.
-import { describe, it, before } from 'node:test'
+import { describe, it, before, after } from 'node:test'
 import expect from 'expect.js'
 import { JSDOM } from 'jsdom'
 
@@ -60,8 +60,10 @@ describe('CODE', () => {
     const ticks = []
     const ticker = tick => ticks.push(tick) && { api: { stop() {} } }
     const context = { site: 'example.com', slug: 'x', itemId: 'i', title: 'x', page: { journal: [] } }
-    run(nest, { context, ...state, api: { ...api, ticker, showResult() {} } })
+    run(nest, { context, ...state, api: { ...api, ticker, sourceData: () => [], showResult() {} } })
     if (click) page.querySelector('button').click()
+    await delay(20)
+    page.querySelector('[data-choice]')?.click()
     await delay(20)
     for (const tick of ticks) await tick()
     await delay(20)
@@ -97,6 +99,242 @@ describe('CODE', () => {
     }
     await delay(1100) // what waited in SLEEP
     expect(global.ran).to.be(false)
+  })
+  it('runs below any other block once clicked above it', async () => {
+    const aspect = [{ result: [{ name: 'word', graph: { nodes: [{ type: 'word', props: { name: 'word' } }] } }] }]
+    const datalog = { type: 'datalog', text: 'SENSOR word http://example.com' }
+    const assets = [{ id: 'i', result: { 'pages/x': { '/assets': ['x.txt'] } } }]
+    const state = { tick: 1, aspect, page: { title: 'x', story: [datalog] }, assets }
+    global.fetch = async () => ({
+      ok: true,
+      json: async () => ({ story: [datalog], journal: [{ type: 'create', date: 1 }], a: 1 }),
+      text: async () => 'text',
+    })
+    for (const line of [
+      'FROM example.com/x',
+      'SENSOR word',
+      'SOURCE word',
+      'UNTIL word',
+      'FILE txt',
+      'SLEEP 1',
+      'TOGETHER',
+    ]) {
+      const text = `${line}\n  CODE`
+      expect([text, await code(` ${text}`.trim(), { state: { ...state } })]).to.eql([text, false])
+      expect([text, await code(`CLICK\n ${text}`, { state: { ...state } })]).to.eql([text, false])
+      expect([text, await code(`CLICK\n ${text}`, { state: { ...state }, click: true })]).to.eql([text, true])
+    }
+  })
+})
+
+describe('a click on ▶', () => {
+  // a page whose CODE counts its runs; LATER keeps what it was given, to run its body at another time
+  let story, page, ran, later, ticks
+  function show(text, state) {
+    const nest = tree(text.split('\n'), [], 0)
+    page?.remove()
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<div class="page" data-key="k"><div class="story">
+        <div class="item mech"><div>${format(nest)}</div></div><div class="item code">code</div></div></div>`,
+    )
+    page = document.body.lastElementChild
+    story = [
+      { type: 'mech', id: 'i', text },
+      { type: 'code', id: 'c', text: 'export default () => { globalThis.runs++ }' },
+    ]
+    global.runs = 0
+    ran = () => global.runs
+    later = []
+    ticks = []
+    const pageObject = { getRawPage: () => ({ story }), isRemote: () => false }
+    global.wiki = { lineup: { atKey: () => pageObject } }
+    const ticker = tick => ticks.push(tick) && { api: { stop() {} } }
+    run(nest, { context: { itemId: 'i' }, ...state, api: { ...api, ticker } })
+  }
+  const click = async (nth = 0) => {
+    page.querySelectorAll('button.button')[nth].click()
+    await delay(20)
+  }
+  const tick = async () => {
+    for (const each of ticks) await each()
+    await delay(20)
+  }
+  // as the client does: the text of the page and what is seen of it
+  const codeItem = () => page.querySelector('.item.code')
+  const edit = text => {
+    story[1] = { ...story[1], text }
+    codeItem().textContent = text
+  }
+  const runLater = async nth => {
+    later[nth]()
+    await delay(20)
+  }
+  before(() => {
+    blocks.LATER = { emit: ({ body, state, initiator }) => later.push(() => run(body, state, initiator)) }
+  })
+  after(() => {
+    delete blocks.LATER
+  })
+
+  it('holds until all it started has ended', async () => {
+    let answer
+    global.fetch = () => new Promise(resolve => (answer = resolve))
+    const json = async () => ({ story: [{ type: 'datalog', text: 'SENSOR a http://example.com' }] })
+    show('CLICK\n FROM example.com/x\n  SENSOR a\n   CODE')
+    await click()
+    answer({ ok: true, json })
+    await delay(20)
+    expect(ran()).to.be(0)
+    answer({ ok: true, json: async () => ({ a: 1 }) })
+    await delay(20)
+    expect(ran()).to.be(1)
+  })
+  it('starts nothing once that has ended', async () => {
+    show('CLICK\n LATER\n  CODE')
+    await click()
+    await runLater(0)
+    expect(ran()).to.be(0)
+  })
+  it('does not renew an earlier one', async () => {
+    show('CLICK\n LATER\n  CODE\n SLEEP 1')
+    await click()
+    await delay(1100)
+    await click()
+    await runLater(0)
+    expect(ran()).to.be(0)
+    await runLater(1)
+    expect(ran()).to.be(1)
+    await delay(1100)
+  })
+  it('holds for the ticks of TICK and not after the last', async () => {
+    show('TICK 2\n LATER\n  CODE\n CODE')
+    await click()
+    await tick()
+    await runLater(0)
+    expect(ran()).to.be(2)
+    await tick()
+    expect(ran()).to.be(3)
+    await tick() // ends
+    await runLater(1)
+    expect(ran()).to.be(3)
+  })
+  it('ends with the TICK whose body fails', async () => {
+    show('TICK 9\n LATER\n  CODE\n FAIL')
+    blocks.FAIL = { emit: () => Promise.reject(new Error('failed')) }
+    await click()
+    await ticks[0]().catch(() => {})
+    delete blocks.FAIL
+    await runLater(0)
+    expect(ran()).to.be(0)
+  })
+  it('ends with the TICK that UNTIL stops', async () => {
+    const aspect = [{ result: [{ name: 'word', graph: { nodes: [{ type: 'word', props: { name: 'word' } }] } }] }]
+    show('TICK 9\n LATER\n  CODE\n UNTIL word', { aspect })
+    await click()
+    await tick()
+    await tick()
+    await runLater(0)
+    expect(later.length).to.be(1)
+    expect(ran()).to.be(0)
+  })
+  const changes = {
+    'code is changed': () => edit(''),
+    'code is changed and changed back': () => {
+      const { text } = story[1]
+      edit('')
+      edit(text)
+    },
+    'code is added': () => codeItem().insertAdjacentHTML('afterend', '<div class="item code"></div>'),
+    'code is moved': () => page.querySelector('.story').prepend(codeItem()),
+    'code is removed': () => codeItem().remove(),
+    'Mech item is opened to edit': () => (page.querySelector('.item.mech').innerHTML = '<textarea></textarea>'),
+    'Mech item is drawn again': () => (page.querySelector('.item.mech').innerHTML += ''),
+    'page is closed': () => page.remove(),
+    'page is closed and opened again': () => {
+      page.remove()
+      document.body.append(page)
+    },
+  }
+  for (const [name, change] of Object.entries(changes)) {
+    it(`ends for good when the ${name}`, async () => {
+      show('CLICK\n SLEEP 1\n CODE')
+      await click()
+      change()
+      await delay(1100)
+      expect(ran()).to.be(0)
+      show('TICK 3\n CODE')
+      await click()
+      await tick()
+      change()
+      await tick()
+      expect(ran()).to.be(1)
+    })
+  }
+  it('goes on when something else on the page changes', async () => {
+    show('CLICK\n SLEEP 1\n CODE')
+    await click()
+    page.querySelector('.story').insertAdjacentHTML('beforeend', '<div class="item paragraph">x</div>')
+    page.querySelector('.item.paragraph').textContent = 'y'
+    await delay(1100)
+    expect(ran()).to.be(1)
+  })
+  it('runs the code of that moment, whatever the page says by then', async () => {
+    show('CLICK\n SLEEP 1\n CODE')
+    await click()
+    story[1] = { ...story[1], text: 'export default () => { globalThis.runs = 9 }' } // seen by no one
+    await delay(1100)
+    expect(ran()).to.be(1)
+  })
+  it('that has ended loads no code', async () => {
+    show('CLICK\n CODE\n LATER\n  CODE')
+    edit('globalThis.runs += 10; export default () => {}')
+    await click()
+    expect(ran()).to.be(10)
+    edit(story[1].text + '// other')
+    show('CLICK\n SLEEP 1\n CODE')
+    edit('globalThis.runs += 100; export default () => {}')
+    await click()
+    edit(story[1].text)
+    await delay(1100)
+    expect(ran()).to.be(0)
+  })
+  it('that ends while code is loaded calls none of it', async () => {
+    show('CLICK\n CODE')
+    page.querySelector('button').click()
+    edit(story[1].text)
+    await delay(20)
+    expect(ran()).to.be(0)
+  })
+  describe('goes on with the file chosen below it', () => {
+    const choose = async () => {
+      page.querySelector('[data-choice]').click()
+      await delay(20)
+    }
+    before(() => {
+      global.fetch = async () => ({ text: async () => 'text' })
+    })
+    const assets = [{ id: 'a', result: { 'pages/x': { '/assets': ['x.txt'] } } }]
+    it('once', async () => {
+      show('CLICK\n FILE txt\n  CODE', { assets })
+      await click()
+      const choice = page.querySelector('[data-choice]')
+      await choose()
+      expect(ran()).to.be(1)
+      choice.click()
+      await delay(20)
+      expect(ran()).to.be(1)
+      await click()
+      await choose()
+      expect(ran()).to.be(2)
+    })
+    it('unless the code was changed and changed back before', async () => {
+      show('CLICK\n FILE txt\n  CODE', { assets })
+      await click()
+      changes['code is changed and changed back']()
+      await choose()
+      expect(ran()).to.be(0)
+    })
   })
 })
 

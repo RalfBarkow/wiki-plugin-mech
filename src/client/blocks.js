@@ -223,13 +223,70 @@ export function ago(then, now = Date.now()) {
   return `${sign}${year} years`
 }
 
+// The permission that one click on ▶ gives, handed on as initiator to all it starts. It holds the code of that
+// moment. It ends for good with the last of what the click started, or as soon as the page is closed or
+// a Mech or Code item in it is changed or drawn again.
+function permit(elem, state) {
+  const permission = {
+    code: '',
+    holds: 0,
+    ended: false,
+    end: () => (permission.ended = true),
+    valid: () => !permission.ended,
+  }
+  const page = elem.closest?.('.page')
+  if (!page) return permission
+  const { story } = state.api.lineupAtKey(state.api.thisLineupKey(elem)).getRawPage()
+  permission.code = story
+    .filter(item => item.type == 'code')
+    .map(item => item.text)
+    .join('\n')
+  const ends = ({ target, addedNodes, removedNodes }) =>
+    (target.nodeType == 1 ? target : target.parentElement)?.closest('.item.code') ||
+    [...addedNodes, ...removedNodes].some(node => node.contains(elem) || node.matches?.('.item.code'))
+  const look = records => records.some(ends) && permission.end()
+  const watch = new window.MutationObserver(look)
+  // the page itself, and what it may be removed with
+  watch.observe(page, { childList: true, characterData: true, subtree: true })
+  for (let node = page.parentNode; node; node = node.parentNode) watch.observe(node, { childList: true })
+  permission.end = () => {
+    permission.ended = true
+    watch.disconnect()
+  }
+  permission.valid = () => {
+    look(watch.takeRecords()) // what changed just now
+    return !permission.ended
+  }
+  return permission
+}
+
+// keeps a permission until the answered function is called
+function hold(permission) {
+  let held = !!permission
+  if (held) permission.holds++
+  return () => {
+    if (held && !--permission.holds) permission.end()
+    held = false
+  }
+}
+
 export async function run(nest, state, initiator) {
+  const release = hold(initiator)
+  try {
+    await runAll(nest, state, initiator)
+  } finally {
+    release()
+  }
+}
+
+async function runAll(nest, state, initiator) {
   const scope = nest.slice()
   while (scope.length) {
     const code = scope.shift()
     if ('command' in code) {
       const command = code.command
       const elem = state.api ? state.api.element(code.key) : document.getElementById(code.key)
+      if (!elem) return // the page was closed or drawn again
       const [op, ...args] = code.command.split(/ +/)
       const next = scope[0]
       const body = next && 'command' in next ? null : scope.shift()
@@ -249,7 +306,7 @@ function click_emit({ elem, body, state }) {
   state.api.button(elem, '▶', event => {
     state.api.reset(elem)
     state.debug = event.shiftKey
-    run(body, state, 'click')
+    run(body, state, permit(elem, state))
   })
 }
 
@@ -260,7 +317,7 @@ function hello_emit({ elem, args, state }) {
   state.api.response(elem, world)
 }
 
-async function from_emit({ elem, command, args, body, state }) {
+async function from_emit({ elem, command, args, body, state, initiator }) {
   if (!args[0]) return state.api.trouble(elem, `FROM expects site/slug as way to federated wiki page.`)
   if (!body?.length) return state.api.trouble(elem, `FROM expects indented blocks to follow.`)
   const [a, b] = args[0].split(/\//)
@@ -273,10 +330,10 @@ async function from_emit({ elem, command, args, body, state }) {
     const age = state.api.ago(date)
     state.api.status(elem, command, ` ⇒ ${age} old`)
   }
-  run(body, state)
+  run(body, state, initiator)
 }
 
-function sensor_emit({ elem, command, args, body, state }) {
+function sensor_emit({ elem, command, args, body, state, initiator }) {
   state.api.status(elem, command, '')
   if (!('page' in state)) return state.api.trouble(elem, `Expect "page" as with FROM.`)
   state.api.inspect(elem, 'page', state)
@@ -295,12 +352,12 @@ function sensor_emit({ elem, command, args, body, state }) {
   const f = c => (9 / 5) * (c / 16) + 32
   const avg = a => a.reduce((s, e) => s + e, 0) / a.length
   state.api.status(elem, command, ' ⏳')
-  state.api.jfetch(url).then(data => {
+  return state.api.jfetch(url).then(data => {
     if (state.debug) console.log({ sensor, data })
     state.api.status(elem, command, ' ⌛')
     const value = f(avg(Object.values(data)))
     state.temperature = `${value.toFixed(2)}°F`
-    run(body, state)
+    run(body, state, initiator)
   })
 }
 
@@ -315,7 +372,7 @@ function report_emit({ elem, command, args, state }) {
   state.api.report(elem, command, `<div class=report>${asText(value)}</div>`)
 }
 
-function source_emit({ elem, command, args, body, state }) {
+function source_emit({ elem, command, args, body, state, initiator }) {
   if (!(args && args.length)) return state.api.trouble(elem, `Expected Source topic, like "markers" for Map markers.`)
   const topic = args[0]
   const sources = state.api.sourceData(elem, topic)
@@ -328,7 +385,7 @@ function source_emit({ elem, command, args, body, state }) {
   const counts = [count('map'), count('image'), count('frame'), count('assets')].filter(count => count).join(', ')
   state.api.status(elem, command, ' ⇒ ' + counts)
   state[topic] = sources.map(({ id, result }) => ({ id, result }))
-  if (body) run(body, state)
+  if (body) run(body, state, initiator)
 }
 
 function preview_emit({ elem, command, args, state }) {
@@ -498,7 +555,7 @@ function tick_emit({ elem, command, args, body, state, initiator }) {
   } else ready()
 
   function ready() {
-    state.api.button(elem, '▶', event => start(event, 'tick'))
+    state.api.button(elem, '▶', event => start(event, permit(elem, state)))
   }
   function status(ticks) {
     state.api.status(elem, command, ` ⇒ ${ticks} remaining`)
@@ -509,13 +566,21 @@ function tick_emit({ elem, command, args, body, state, initiator }) {
     state.debug = event.shiftKey
     state.tick = +count
     status(state.tick)
+    const release = hold(by)
     clock = state.api.ticker(async () => {
       if (state.debug) console.log({ tick: state.tick, count })
       if ('tick' in state && --state.tick >= 0) {
         status(state.tick)
-        await run(body, state, by)
+        try {
+          await run(body, state, by)
+        } catch (err) {
+          release() // the ticker stops here
+          throw err
+        }
+        if (!state.tick) release() // that was the last, or UNTIL stopped it
       } else {
         clock = clock.api.stop()
+        release()
         state.tick = outertick
         state.api.status(elem, command, '')
         ready()
@@ -524,7 +589,7 @@ function tick_emit({ elem, command, args, body, state, initiator }) {
   }
 }
 
-function until_emit({ elem, command, args, body, state }) {
+function until_emit({ elem, command, args, body, state, initiator }) {
   if (!args.length) return state.api.trouble(elem, `UNTIL expects an argument, a word to stop running.`)
   if (!state.tick) return state.api.trouble(elem, `UNTIL expects to indented below an iterator, like TICKS.`)
   if (!state.aspect) return state.api.trouble(elem, `UNTIL expects "aspect", like from WALK.`)
@@ -540,7 +605,7 @@ function until_emit({ elem, command, args, body, state }) {
           delete state.tick
           // elem.innerHTML += ' done'
           state.api.response(elem, ' done')
-          if (body) run(body, state)
+          if (body) run(body, state, initiator)
           return
         }
 }
@@ -566,7 +631,7 @@ function turn_emit({ elem, command, args, state }) {
   state.api.status(elem, command, ` ⇒ ${state.turtle.direction}°`)
 }
 
-function file_emit({ elem, command, args, body, state }) {
+function file_emit({ elem, command, args, body, state, initiator }) {
   if (!('assets' in state)) return state.api.trouble(elem, `FILE expects state.assets, like from SOURCE assets.`)
   inspect(elem, 'assets', state)
 
@@ -609,6 +674,7 @@ function file_emit({ elem, command, args, body, state }) {
           </span>`,
       )
       .join('<br>\n')}</div>`
+  const release = hold(initiator) // until the chosen file has been worked on
   elem.querySelector('.choices').addEventListener('click', event => {
     if (!('choice' in event.target.dataset)) return
     const url = choices[event.target.dataset.choice].url
@@ -622,8 +688,9 @@ function file_emit({ elem, command, args, body, state }) {
         state.api.status(elem, command, ` ⇒ ${text.length} bytes`)
         const prop = {}
         prop[suffix] = text
-        run(body, Object.assign(prop, state))
+        return run(body, Object.assign(prop, state), initiator)
       })
+      .finally(release)
   })
 }
 
@@ -704,12 +771,12 @@ function random_emit({ elem, command, state }) {
   state.info = infos[one]
 }
 
-function sleep_emit({ elem, command, args, body, state }) {
+function sleep_emit({ elem, command, args, body, state, initiator }) {
   let count = args[0] || '1'
   if (!count.match(/^[1-9][0-9]?$/)) return state.api.trouble(elem, `SLEEP expects seconds from 1 to 99`)
   return new Promise(resolve => {
     if (body)
-      run(body, state).then(result => {
+      run(body, state, initiator).then(result => {
         if (state.debug) console.log(command, 'children', result)
       })
     // elem.innerHTML = command + ` ⇒ ${count} remain`
@@ -728,9 +795,9 @@ function sleep_emit({ elem, command, args, body, state }) {
   })
 }
 
-function together_emit({ elem, command, args, body, state }) {
+function together_emit({ elem, command, args, body, state, initiator }) {
   if (!body) return state.api.trouble(elem, `TOGETHER expects indented commands to run together.`)
-  const children = body.map(child => run([child], state))
+  const children = body.map(child => run([child], state, initiator))
   return Promise.all(children)
 }
 
@@ -1153,14 +1220,12 @@ async function print_emit({ elem, command, args, state }) {
 }
 
 async function code_emit({ elem, command, args, body, state, initiator }) {
-  const key = state.api.thisLineupKey(elem)
-  const pageObject = state.api.lineupAtKey(key)
-  const story = pageObject.getRawPage().story
-  const codes = story.filter(item => item.type == 'code')
-  if (!codes) return state.api.trouble(elem, `CODE expects the Code plugin in use on this page.`)
   // only the buttons of CLICK and TICK make an initiator, so nothing runs code by itself
   if (!initiator) return state.api.trouble(elem, `This CODE must be run by CLICK or TICK.`)
-  const code = codes.map(item => item.text).join('\n')
+  const { code } = initiator
+  if (!code) return state.api.trouble(elem, `CODE expects the Code plugin in use on this page.`)
+  const ended = `What the click on ▶ allowed has ended. Click again to run this CODE.`
+  if (!initiator.valid()) return state.api.trouble(elem, ended)
   const way = args.length ? args[0] : 'default'
   const api = {
     trouble(message) {
@@ -1190,7 +1255,9 @@ async function code_emit({ elem, command, args, body, state, initiator }) {
     },
   }
   try {
+    // from here on the code runs: what it does while it is loaded can't be stopped
     const module = await import(`data:text/javascript;base64,${btoa(code)}`)
+    if (!initiator.valid()) return api.trouble(ended)
     if (!(way in module)) return api.trouble(`Expected export of function "${way}".`)
     const proxy = new Proxy(state, handler)
     const result = await module[way].apply(proxy, args.slice(1))
