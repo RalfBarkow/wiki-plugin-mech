@@ -223,6 +223,7 @@ export function ago(then, now = Date.now()) {
   return `${sign}${year} years`
 }
 
+// initiator stands for one click on ▶ and is handed on to all that this click starts
 export async function run(nest, state, initiator) {
   const scope = nest.slice()
   while (scope.length) {
@@ -249,7 +250,7 @@ function click_emit({ elem, body, state }) {
   state.api.button(elem, '▶', event => {
     state.api.reset(elem)
     state.debug = event.shiftKey
-    run(body, state, 'click')
+    run(body, state, {})
   })
 }
 
@@ -498,7 +499,7 @@ function tick_emit({ elem, command, args, body, state, initiator }) {
   } else ready()
 
   function ready() {
-    state.api.button(elem, '▶', event => start(event, 'tick'))
+    state.api.button(elem, '▶', event => start(event, {}))
   }
   function status(ticks) {
     state.api.status(elem, command, ` ⇒ ${ticks} remaining`)
@@ -1160,6 +1161,13 @@ async function code_emit({ elem, command, args, body, state, initiator }) {
   if (!codes) return state.api.trouble(elem, `CODE expects the Code plugin in use on this page.`)
   // only the buttons of CLICK and TICK make an initiator, so nothing runs code by itself
   if (!initiator) return state.api.trouble(elem, `This CODE must be run by CLICK or TICK.`)
+  // a page can disguise its buttons but not the browser's own dialog, so ask there, once for each click
+  const ghost = elem.closest('.page').classList.contains('ghost')
+  if (pageObject.isRemote() || ghost) {
+    const from = pageObject.isRemote() ? pageObject.getRemoteSite() : 'a page that is not saved here'
+    initiator.agreed ??= window.confirm(`Mech: run CODE from ${from}? It can do whatever you can do in this wiki.`)
+    if (!initiator.agreed) return state.api.trouble(elem, `This CODE was not agreed to.`)
+  }
   const code = codes.map(item => item.text).join('\n')
   const way = args.length ? args[0] : 'default'
   const api = {

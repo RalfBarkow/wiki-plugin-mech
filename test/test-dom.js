@@ -39,8 +39,12 @@ describe('inspect', () => {
 })
 
 describe('CODE', () => {
+  let asked
   // runs the lines on a page of the lineup, answers what came of it
-  async function code(text, { state = {}, isOwner = false, remote = false, ghost = false, click = false } = {}) {
+  async function code(
+    text,
+    { state = {}, isOwner = false, remote = false, ghost = false, click = false, agree = true } = {},
+  ) {
     const nest = tree(text.split('\n'), [], 0)
     document.body.insertAdjacentHTML(
       'beforeend',
@@ -56,6 +60,8 @@ describe('CODE', () => {
       doInternalLink() {},
     }
     window.isOwner = isOwner
+    asked = []
+    window.confirm = question => asked.push(question) && agree
     global.ran = false
     const ticks = []
     const ticker = tick => ticks.push(tick) && { api: { stop() {} } }
@@ -74,6 +80,20 @@ describe('CODE', () => {
       expect(await code('CLICK\n CODE', { ...place, isOwner: true })).to.be(false)
       expect(await code('CLICK\n CODE', { ...place, click: true })).to.be(true)
     }
+  })
+  it('asks once for each click on a page from elsewhere', async () => {
+    for (const place of [{ remote: true }, { ghost: true }]) {
+      expect(await code('CLICK\n CODE\n CODE', { ...place, click: true })).to.be(true)
+      expect(asked.length).to.be(1)
+      expect(await code('CLICK\n CODE\n CODE', { ...place, click: true, agree: false })).to.be(false)
+      expect(asked.length).to.be(1)
+      expect(await code('CLICK\n CODE', place)).to.be(false)
+      expect(asked.length).to.be(0)
+    }
+    expect(await code('CLICK\n TICK 2\n  CODE', { state: { tick: 1 }, remote: true, click: true })).to.be(true)
+    expect(asked).to.eql(['Mech: run CODE from example.com? It can do whatever you can do in this wiki.'])
+    expect(await code('CLICK\n CODE', { click: true })).to.be(true)
+    expect(asked.length).to.be(0)
   })
   it('runs in TICK once clicked', async () => {
     expect(await code('TICK 2\n CODE')).to.be(false)
