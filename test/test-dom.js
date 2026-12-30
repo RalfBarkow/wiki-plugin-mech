@@ -3,12 +3,22 @@ import { describe, it, before } from 'node:test'
 import expect from 'expect.js'
 import { JSDOM } from 'jsdom'
 
-let api, blocks
+let api, blocks, run, tree, format, delay
 before(async () => {
   global.window = new JSDOM('<body></body>').window
   window.plugins = {}
+  Object.defineProperty(window.HTMLElement.prototype, 'innerText', {
+    configurable: true,
+    get() {
+      return this.textContent
+    },
+    set(text) {
+      this.textContent = text
+    },
+  })
   global.document = window.document
-  ;({ api, blocks } = await import('../src/client/blocks.js'))
+  ;({ api, blocks, run } = await import('../src/client/blocks.js'))
+  ;({ tree, format, delay } = await import('../src/client/mech.js'))
 })
 
 const markup = `"'><b title="x">bold</b>]`
@@ -24,6 +34,46 @@ describe('inspect', () => {
     expect(looks.map(look => look.dataset.key)).to.eql(['aspect', markup, 'back\\slash'])
     expect(looks[1].textContent).to.be(`${markup} ⇒`)
     expect(document.querySelector('b')).to.be(null)
+  })
+})
+
+describe('CODE', () => {
+  // runs the lines on a page of the lineup, answers what came of it
+  async function code(text, { state = {}, isOwner = false, remote = false, ghost = false, click = false } = {}) {
+    const nest = tree(text.split('\n'), [], 0)
+    document.body.innerHTML = `<div class="page ${ghost ? 'ghost' : ''}" data-key="k">${format(nest)}</div>`
+    const story = [{ type: 'code', text: 'export default () => { globalThis.ran = true }' }]
+    const pageObject = { getRawPage: () => ({ story }), isRemote: () => remote }
+    global.wiki = { lineup: { atKey: () => pageObject } }
+    window.isOwner = isOwner
+    global.ran = false
+    const ticks = []
+    const ticker = tick => ticks.push(tick) && { api: { stop() {} } }
+    run(nest, { ...state, api: { ...api, ticker } })
+    if (click) document.querySelector('button').click()
+    await delay(20)
+    for (const tick of ticks) await tick()
+    await delay(20)
+    return global.ran
+  }
+  it('runs by itself on a page of the logged in owner', async () => {
+    expect(await code('CODE', { isOwner: true })).to.be(true)
+    expect(await code('CODE')).to.be(false)
+    expect(await code('CODE', { isOwner: true, remote: true })).to.be(false)
+  })
+  it('waits for a click on a ghost', async () => {
+    expect(await code('CODE', { isOwner: true, ghost: true })).to.be(false)
+    expect(await code('CLICK\n CODE', { isOwner: true, ghost: true, click: true })).to.be(true)
+  })
+  it('runs in CLICK and TICK once clicked', async () => {
+    for (const text of ['CLICK\n CODE', 'TICK 2\n CODE']) {
+      expect(await code(text, { remote: true })).to.be(false)
+      expect(await code(text, { remote: true, click: true })).to.be(true)
+    }
+    expect(await code('CLICK\n TICK 2\n  CODE', { state: { tick: 1 }, remote: true, click: true })).to.be(true)
+  })
+  it('waits for a click in a TICK that started by itself', async () => {
+    expect(await code('TICK 2\n CODE', { state: { tick: 1 }, remote: true })).to.be(false)
   })
 })
 

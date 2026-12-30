@@ -485,7 +485,7 @@ function walk_emit({ elem, command, args, state }) {
   }
 }
 
-function tick_emit({ elem, command, args, body, state }) {
+function tick_emit({ elem, command, args, body, state, initiator }) {
   // console.log({ command, args, body, state })
   if (!body?.length) return state.api.trouble(elem, `TICK expects indented blocks to follow.`)
   const count = args[0] || '1'
@@ -493,18 +493,18 @@ function tick_emit({ elem, command, args, body, state }) {
   let clock, outertick
   if (state.tick != null) {
     outertick = state.tick
-    start({ shiftKey: state.debug })
+    start({ shiftKey: state.debug }, initiator) // not a click of its own
     return clock
   } else ready()
 
   function ready() {
-    state.api.button(elem, '▶', start)
+    state.api.button(elem, '▶', event => start(event, 'tick'))
   }
   function status(ticks) {
     state.api.status(elem, command, ` ⇒ ${ticks} remaining`)
   }
 
-  function start(event) {
+  function start(event, by) {
     state.api.reset(elem)
     state.debug = event.shiftKey
     state.tick = +count
@@ -513,7 +513,7 @@ function tick_emit({ elem, command, args, body, state }) {
       if (state.debug) console.log({ tick: state.tick, count })
       if ('tick' in state && --state.tick >= 0) {
         status(state.tick)
-        await run(body, state, 'tick')
+        await run(body, state, by)
       } else {
         clock = clock.api.stop()
         state.tick = outertick
@@ -1157,7 +1157,9 @@ async function code_emit({ elem, command, args, body, state, initiator }) {
   const pageObject = state.api.lineupAtKey(key)
   const story = pageObject.getRawPage().story
   const codes = story.filter(item => item.type == 'code')
-  const owned = window.isOwner && !pageObject.isRemote()
+  // a ghost, like from PREVIEW, isn't remote but may hold what another site wrote
+  const ghost = elem.closest('.page').classList.contains('ghost')
+  const owned = window.isOwner && !pageObject.isRemote() && !ghost
   if (!codes) return state.api.trouble(elem, `CODE expects the Code plugin in use on this page.`)
   if (!(initiator || owned))
     return state.api.trouble(elem, `This CODE must be run by CLICK or TICK or owned by the logged in user.`)
