@@ -1,4 +1,6 @@
 import { uniq, delay, asSlug } from './mech.js'
+import { Graph } from './graph/graph.js'
+import { marked } from 'marked'
 
 // L I B R A R Y
 
@@ -457,39 +459,6 @@ export function kwic(prefix, lines, stop) {
   }
 }
 
-// adapted from graph/src/graph.js
-export class Graph {
-  constructor(nodes = [], rels = []) {
-    this.nodes = nodes
-    this.rels = rels
-  }
-
-  addNode(type, props = {}) {
-    const obj = { type, in: [], out: [], props }
-    this.nodes.push(obj)
-    return this.nodes.length - 1
-  }
-
-  addUniqNode(type, props = {}) {
-    const nid = this.nodes.findIndex(node => node.type == type && node.props?.name == props?.name)
-    return nid >= 0 ? nid : this.addNode(type, props)
-  }
-
-  addRel(type, from, to, props = {}) {
-    const obj = { type, from, to, props }
-    this.rels.push(obj)
-    const rid = this.rels.length - 1
-    this.nodes[from].out.push(rid)
-    this.nodes[to].in.push(rid)
-    return rid
-  }
-
-  stringify(...args) {
-    const obj = { nodes: this.nodes, rels: this.rels }
-    return JSON.stringify(obj, ...args)
-  }
-}
-
 // adapted from wiki-client/lib/revision.coffee
 
 // This module interprets journal actions in order to update
@@ -601,6 +570,42 @@ export function soloListener(event) {
     default:
       console.error({ where: 'soloListener', message: 'unknown action', data })
   }
+}
+
+// adapted from wiki-plugin-markdown
+const renderer = new marked.Renderer()
+// renderer.link = ({ href, title, tokens }) => {
+//   const text = renderer.parser.parseInline(tokens)
+//   const cleanHref = cleanUrl(href)
+//   if (cleanHref === null) {
+//     return text
+//   }
+//   href = cleanHref
+//   let out = `<a class="external" target="_blank" href="${href}"`
+//   if (title) {
+//     out += ` title="${escape(title)}"`
+//   }
+//   out += ` rel="noopener">${text} <img src="/images/external-link-ltr-icon.png"></a>`
+//   return out
+// }
+
+// wiki headings are always h3
+renderer.heading = ({ tokens, depth }) => {
+  const text = renderer.parser.parseInline(tokens)
+  // all sub headings will be level 3
+  return '<h3>' + text + '</h3>'
+}
+const markedOptions = {
+  gfm: true,
+  renderer: renderer,
+  linksInNewTab: true,
+  breaks: true,
+  mangle: false,
+  headerIds: false,
+}
+export function md(text) {
+  const style = `style="width:640px"`
+  return `<div ${style}>${marked.parse(text, markedOptions)}</div>`
 }
 
 export function create(revIndex, data) {

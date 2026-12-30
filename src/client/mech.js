@@ -9,8 +9,14 @@ export const asSlug = title =>
     .replace(/[^A-Za-z0-9-]/g, '')
     .toLowerCase()
 
+// text as HTML that shows just that text, also within a quoted attribute
 function expand(text) {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 // P L U G I N

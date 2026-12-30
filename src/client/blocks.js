@@ -1,5 +1,7 @@
-import { soloListener, apply, requestSourceData, dotify, walks, kwic } from './library.js'
-import { uniq, delay, asSlug } from './mech.js'
+import { soloListener, apply, requestSourceData, dotify, walks, kwic, md } from './library.js'
+import { uniq, delay, asSlug, expand as asText } from './mech.js'
+import { Graph } from './graph/graph.js'
+import DOMPurify from 'dompurify'
 
 // https://github.com/nrn/universal-ticker
 import ticker from 'universal-ticker'
@@ -27,13 +29,14 @@ export const api = {
   closeTags,
   reset,
   report,
+  ago,
 }
 
 export function trouble(elem, message) {
   if (elem.innerText.match(/✖︎/)) return
   elem.innerHTML += `<button class=trouble>✖︎</button>`
   elem.querySelector('button').addEventListener('click', event => {
-    elem.outerHTML += `<span class=trouble>${message}</span>`
+    elem.outerHTML += `<span class=trouble>${asText(message)}</span>`
   })
 }
 
@@ -41,12 +44,12 @@ export function inspect(elem, key, state) {
   const div = elem.previousElementSibling
   if (state.debug) {
     elem['sample-' + key] = state[key] // proper lifetime and indirection
-    let look = div.querySelector(`.look[data-key="${key}"]`)
+    let look = [...div.querySelectorAll('.look')].find(look => look.dataset.key === key)
     if (!look) {
       look = document.createElement('div')
       look.classList.add('look')
       look.dataset.key = key
-      look.innerHTML = `<font color=gray size=small>${key} ⇒</font>`
+      look.innerHTML = `<font color=gray size=small>${asText(key)} ⇒</font>`
       div.insertAdjacentElement('beforeend', look)
       look.querySelector('font').addEventListener('click', event => {
         let see = look.querySelector('.see')
@@ -83,7 +86,7 @@ export async function jfetch(url) {
 }
 
 export function status(elem, command, text) {
-  elem.innerHTML = command + `<span class=status>${text}</span>`
+  elem.innerHTML = asText(command) + `<span class=status>${asText(text)}</span>`
 }
 
 export function sourceData(elem, topic) {
@@ -181,9 +184,10 @@ export function download(string, file, mime = 'text/json') {
 }
 
 export function closeTags(html) {
-  const div = document.createElement('div')
-  div.innerHTML = html
-  return div.innerHTML
+  // a template's content is inert: nothing in it loads or runs
+  const template = document.createElement('template')
+  template.innerHTML = html
+  return template.innerHTML
 }
 
 export function reset(elem) {
@@ -196,10 +200,30 @@ export function reset(elem) {
 }
 
 export function report(elem, command, html) {
-  elem.innerHTML = command + html
+  elem.innerHTML = asText(command) + html
 }
 
-export async function run(nest, state) {
+export function ago(then, now = Date.now()) {
+  let sign = then > now ? '-' : ''
+  let msec = Math.abs(now - then)
+  let sec = Math.floor(msec / 1000)
+  if (sec < 2) return `${sign}${msec} msec`
+  let min = Math.floor(sec / 60)
+  if (min < 2) return `${sign}${sec} seconds`
+  let hour = Math.floor(min / 60)
+  if (hour < 2) return `${sign}${min} minutes`
+  let day = Math.floor(hour / 24)
+  if (day < 2) return `${sign}${hour} hours`
+  let week = Math.floor(day / 7)
+  if (week < 2) return `${sign}${day} days`
+  let month = Math.floor(day / 30)
+  if (month < 2) return `${sign}${week} weeks`
+  let year = Math.floor(day / 365)
+  if (year < 2) return `${sign}${month} months`
+  return `${sign}${year} years`
+}
+
+export async function run(nest, state, initiator) {
   const scope = nest.slice()
   while (scope.length) {
     const code = scope.shift()
@@ -209,7 +233,7 @@ export async function run(nest, state) {
       const [op, ...args] = code.command.split(/ +/)
       const next = scope[0]
       const body = next && 'command' in next ? null : scope.shift()
-      const stuff = { command, op, args, body, elem, state }
+      const stuff = { command, op, args, body, elem, state, initiator }
       if (state.debug) console.log(stuff)
       if (blocks[op]) await blocks[op].emit.apply(null, [stuff])
       else if (op.match(/^[A-Z]+$/)) state.api.trouble(elem, `${op} doesn't name a block we know.`)
@@ -225,7 +249,7 @@ function click_emit({ elem, body, state }) {
   state.api.button(elem, '▶', event => {
     state.api.reset(elem)
     state.debug = event.shiftKey
-    run(body, state)
+    run(body, state, 'click')
   })
 }
 
@@ -239,12 +263,16 @@ function hello_emit({ elem, args, state }) {
 async function from_emit({ elem, command, args, body, state }) {
   if (!args[0]) return state.api.trouble(elem, `FROM expects site/slug as way to federated wiki page.`)
   if (!body?.length) return state.api.trouble(elem, `FROM expects indented blocks to follow.`)
-  const url = args[0]
-  state.api.status(elem, command, ' ⏳')
-  const page = await state.api.jfetch(`//${url}.json`)
+  const [a, b] = args[0].split(/\//)
+  const url = b ? `//${a}/${b}.json` : `/${a}.json`
+  const page = await state.api.jfetch(url)
   if (!page) return state.api.trouble(elem, `FROM could not fetch "${url}" `)
   state.page = page
-  state.api.status(elem, command, ' ⌛')
+  const date = page.journal?.findLast(item => item.type != 'fork' && item.date).date
+  if (date) {
+    const age = state.api.ago(date)
+    state.api.status(elem, command, ` ⇒ ${age} old`)
+  }
   run(body, state)
 }
 
@@ -284,7 +312,7 @@ function report_emit({ elem, command, args, state }) {
   if (!['string', 'number'].includes(type))
     return state.api.trouble(elem, `Expect state.${key} to be a string or number`)
   state.api.inspect(elem, key, state)
-  state.api.report(elem, command, `<div class=report>${value}</div>`)
+  state.api.report(elem, command, `<div class=report>${asText(value)}</div>`)
 }
 
 function source_emit({ elem, command, args, body, state }) {
@@ -336,7 +364,7 @@ function preview_emit({ elem, command, args, state }) {
         break
       case 'items':
         if (!('items' in state))
-          return state.api.trouble(elem, `"graph" preview expects "items" state, like from "KWIC".`)
+          return state.api.trouble(elem, `"items" preview expects "items" state, like from "KWIC".`)
         state.api.inspect(elem, 'items', state)
         const beit = item => {
           switch (typeof item) {
@@ -485,7 +513,7 @@ function tick_emit({ elem, command, args, body, state }) {
       if (state.debug) console.log({ tick: state.tick, count })
       if ('tick' in state && --state.tick >= 0) {
         status(state.tick)
-        await run(body, state)
+        await run(body, state, 'tick')
       } else {
         clock = clock.api.stop()
         state.tick = outertick
@@ -568,16 +596,16 @@ function file_emit({ elem, command, args, body, state }) {
   if (!body?.length) return state.api.trouble(elem, 'FILE expects indented blocks to follow.')
   const suffix = args[0]
   const choices = assets.filter(asset => asset.file.endsWith(suffix))
-  const flag = choice => `<img width=12 src=${choices[choice].host + '/favicon.png'}>`
+  const flag = choice => `<img width=12 src="${asText(choices[choice].host + '/favicon.png')}">`
   if (!choices) return state.api.trouble(elem, `FILE expects to find an asset with "${suffix}" suffix.`)
   elem.innerHTML =
-    command +
+    asText(command) +
     `<br><div class=choices style="border:1px solid black; background-color:#f8f8f8; padding:8px;" >${choices
       .map(
         (choice, i) =>
           `<span data-choice=${i} style="cursor:pointer;">
             ${flag(i)}
-            ${choice.file} ▶
+            ${asText(choice.file)} ▶
           </span>`,
       )
       .join('<br>\n')}</div>`
@@ -751,6 +779,48 @@ async function get_emit({ elem, command, args, body, state }) {
   state.api.status(elem, command, ` ⇒ ${elapsed} seconds`)
 }
 
+async function plugin_emit({ elem, command, args, body, state }) {
+  if (!body) return state.api.trouble(elem, `GET expects indented commands to run on the server.`)
+  let share = {}
+  let where
+  if (args.length) {
+    where = args[0]
+    for (const arg of args.slice(1)) {
+      if (arg in state) {
+        inspect(elem, arg, state)
+        share[arg] = state[arg]
+      } else {
+        return state.api.trouble(elem, `GET expected "${arg}" to name state.`)
+      }
+    }
+  } else {
+    return state.api.trouble(elem, `PLUGIN expected a plugin as way to run commands on the server.`)
+  }
+  const itemId = state.context.itemId
+  const query = `mech=${btoa(JSON.stringify(body))}&state=${btoa(JSON.stringify(share))}`
+  const url = `/plugin/${where}/mech?${query}`
+  state.api.status(elem, command, ` ⇒ in progress`)
+  const start = Date.now()
+  let result
+  try {
+    result = await fetch(url).then(res => (res.ok ? res.json() : { err: res.status }))
+    console.log('result', result)
+    if ('err' in result) return state.api.trouble(elem, `PLUGIN received error "${result.err}"`)
+  } catch (err) {
+    return state.api.trouble(elem, `PLUGIN failed with "${err.message}"`)
+  }
+  state.result = result
+  for (const arg of result.mech.flat(9)) {
+    const elem = document.getElementById(arg.key)
+    if ('status' in arg) state.api.status(elem, arg.command, ` ⇒ ${arg.status}`)
+    if ('trouble' in arg) state.api.trouble(elem, arg.trouble)
+  }
+  if ('debug' in result.state) delete result.state.debug
+  Object.assign(state, result.state)
+  const elapsed = ((Date.now() - start) / 1000).toFixed(3)
+  state.api.status(elem, command, ` ⇒ ${elapsed} seconds`)
+}
+
 function delta_emit({ elem, command, args, body, state }) {
   const copy = obj => JSON.parse(JSON.stringify(obj))
   const size = obj => JSON.stringify(obj).length
@@ -898,7 +968,6 @@ async function solo_emit({ elem, command, state }) {
 }
 
 function popup_emit({ elem, args, state }) {
-  const expand = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const html = []
   switch (args[0]) {
     case 'state':
@@ -908,8 +977,8 @@ function popup_emit({ elem, args, state }) {
         if (typeof value != 'string') value = JSON.stringify(state[key], null, 2)
         html.push(
           `<details>
-            <summary>${key}</summary>
-            <pre style="white-space: pre-wrap;">${expand(value)}</pre>
+            <summary>${asText(key)}</summary>
+            <pre style="white-space: pre-wrap;">${asText(value)}</pre>
           </details>`,
         )
       }
@@ -919,7 +988,7 @@ function popup_emit({ elem, args, state }) {
         return state.api.trouble(elem, `POPUP images expects "commons" state, like from "GET" "COMMONS"`)
       const where = args[1] == 'all' ? state.commons.all : state.commons.here
       for (const item of where.items) {
-        html.push(`<span><img height=200 src=/assets/plugins/image/${item}></span>`)
+        html.push(`<span><img height=200 src="/assets/plugins/image/${asText(item)}"></span>`)
       }
       break
     default:
@@ -956,9 +1025,9 @@ async function print_emit({ elem, command, args, state }) {
         const list = hits[what]
           .filter(uniq)
           .sort()
-          .map(slug => `[[${slug}]]`)
+          .map(slug => `[[${asText(slug)}]]`)
           .join('\n')
-        details.push(`<details><summary>${what} × ${hits[what].length}</summary>
+        details.push(`<details><summary>${asText(what)} × ${hits[what].length}</summary>
           <pre>${list}</pre></details>`)
       }
       items.push({ type: 'markdown', text: `# ${heading}\n${explain[counter] || ''}`, id: hash(heading) })
@@ -1002,11 +1071,28 @@ async function print_emit({ elem, command, args, state }) {
 
   async function output(slugs, section) {
     const style = `style="width:640px"`
-    const expand = text => {
-      return text
-        .replaceAll(/\[\[(.*?)\]\]/g, (m, p1) => `<a href="#${asSlug(p1)}">${p1}</a>`)
-        .replaceAll(/\[.*? (.*?)\]/g, (m, p1) => `<i>${p1}</i>`)
-    }
+    // plain text: every piece is shown as text, only our own links are markup
+    const odd = (on, off) => (part, i) => (i % 2 ? on(part) : off(part))
+    const italic = text => `<i>${asText(text)}</i>`
+    const link = text => `<a href="#${asSlug(text)}">${asText(text)}</a>`
+    const external = text =>
+      text
+        .split(/\[.*? (.*?)\]/)
+        .map(odd(italic, asText))
+        .join('')
+    const plain = text =>
+      String(text ?? '')
+        .split(/\[\[(.*?)\]\]/)
+        .map(odd(link, external))
+        .join('')
+    // markup: intended html is kept, cleaned after the links are in place
+    const clean = html =>
+      DOMPurify.sanitize(
+        html
+          .replaceAll(/\[\[(.*?)\]\]/g, (m, p1) => `<a href="#${asSlug(p1)}">${p1}</a>`)
+          .replaceAll(/\[.*? (.*?)\]/g, (m, p1) => `<i>${p1}</i>`),
+        { FORBID_TAGS: ['style', 'form'] },
+      )
     for (const slug of slugs) {
       const info = neighborhood.find(info => info.slug == slug)
       if (!info) {
@@ -1022,7 +1108,7 @@ async function print_emit({ elem, command, args, state }) {
       }
       if (way == 'outline')
         print.push(
-          `<p id="${info.slug}" ${style}"><b title="${info.domain}">${info.title}</b> -- ${expand(info.synopsis)}</p>`,
+          `<p id="${asText(info.slug)}" ${style}><b title="${asText(info.domain)}">${asText(info.title)}</b> -- ${plain(info.synopsis)}</p>`,
         )
       else {
         const where = slugs.indexOf(slug) + 1
@@ -1030,21 +1116,23 @@ async function print_emit({ elem, command, args, state }) {
         try {
           console.log(info.domain, info.title)
           const page = await state.api.jfetch(`//${info.domain}/${info.slug}.json`)
-          print.push(`<section id="${info.slug}"><h3 title="${info.domain}">${info.title}</h3>`)
+          print.push(`<section id="${asText(info.slug)}"><h3 title="${asText(info.domain)}">${asText(info.title)}</h3>`)
           for (const item of page.story) {
             if (item.type != 'paragraph') count(tally.wishes, item.type, slug)
             explain.wishes =
               'Items of type "paragraph" are expected. Types "markdown" and "html" may show without revision. The remainder appear as only a one-line note.'
             switch (item.type) {
               case 'paragraph':
+                print.push(`<p ${style}>${plain(item.text)}</p>`)
+                break
               case 'markdown':
-                print.push(`<p ${style}>${expand(item.text)}</p>`)
+                print.push(clean(md(item.text)))
                 break
               case 'html':
-                print.push(`<p ${style}>${expand(state.api.closeTags(item.text))}</p>`)
+                print.push(`<p ${style}>${clean(state.api.closeTags(item.text))}</p>`)
                 break
               default:
-                print.push(`<p ${style}>Item type "${item.type}" omitted.</p>`)
+                print.push(`<p ${style}>Item type "${asText(item.type)}" omitted.</p>`)
             }
           }
           for (const action of page.journal) {
@@ -1064,12 +1152,15 @@ async function print_emit({ elem, command, args, state }) {
   }
 }
 
-async function code_emit({ elem, command, args, state }) {
+async function code_emit({ elem, command, args, body, state, initiator }) {
   const key = state.api.thisLineupKey(elem)
   const pageObject = state.api.lineupAtKey(key)
   const story = pageObject.getRawPage().story
   const codes = story.filter(item => item.type == 'code')
+  const owned = window.isOwner && !pageObject.isRemote()
   if (!codes) return state.api.trouble(elem, `CODE expects the Code plugin in use on this page.`)
+  if (!(initiator || owned))
+    return state.api.trouble(elem, `This CODE must be run by CLICK or TICK or owned by the logged in user.`)
   const code = codes.map(item => item.text).join('\n')
   const way = args.length ? args[0] : 'default'
   const api = {
@@ -1085,6 +1176,12 @@ async function code_emit({ elem, command, args, state }) {
     report(text) {
       state.api.report(elem, command, text)
     },
+    graph(nodes = [], rels = []) {
+      return new Graph(nodes, rels)
+    },
+    body() {
+      return body
+    },
   }
   const handler = {
     get(target, prop) {
@@ -1095,10 +1192,22 @@ async function code_emit({ elem, command, args, state }) {
   }
   try {
     const module = await import(`data:text/javascript;base64,${btoa(code)}`)
+    if (!(way in module)) return api.trouble(`Expected export of function "${way}".`)
     const proxy = new Proxy(state, handler)
     const result = await module[way].apply(proxy, args.slice(1))
     if (typeof result != 'undefined') state.api.status(elem, command, ` ⇒ ${result}`)
-  } catch ({ message }) {
+  } catch (err) {
+    let lines = code.split(/\n/)
+    let listing = lines.map((line, i) => `${i + 1} ${line}`).join('\n')
+    let message = err.message
+    let ln = err.line ?? err.lineNumber
+    let cn = err.columnNumber
+    if (ln) {
+      let line = lines[ln - 1]
+      if (cn)
+        message += `<span class=code>${line.substring(0, cn - 1)}<font color=red>✖︎</font>${line.substring(cn - 1)}</span>`
+      else message += `<span class=code>${line}</span>`
+    }
     return state.api.trouble(elem, message)
   }
 }
@@ -1118,7 +1227,7 @@ async function download_emit({ elem, command, args, state }) {
   if (!m) return state.api.trouble(elem, `DOWNLOAD expects a familiar suffix, one of txt, html, csv, tsv, or json.`)
   const [file, suffix] = m
   if (!(suffix in state)) return state.api.trouble(elem, `DOWNLOAD expects to find "${suffix}" in state.`)
-  const string = state[suffix]
+  const string = suffix == 'json' ? JSON.stringify(state.json) : state[suffix]
   state.api.status(elem, command, ` ⇒ ${string.length} bytes`)
   state.api.download(string, file, types[suffix])
 }
@@ -1145,6 +1254,7 @@ export const blocks = {
   RANDOM: { emit: random_emit },
   SLEEP: { emit: sleep_emit },
   TOGETHER: { emit: together_emit },
+  PLUGIN: { emit: plugin_emit },
   GET: { emit: get_emit },
   DELTA: { emit: delta_emit },
   ROSTER: { emit: roster_emit },
