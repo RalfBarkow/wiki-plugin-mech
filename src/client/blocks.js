@@ -1,5 +1,5 @@
 import { soloListener, apply, requestSourceData, dotify, walks, kwic, md } from './library.js'
-import { uniq, delay, asSlug } from './mech.js'
+import { uniq, delay, asSlug, expand as asText } from './mech.js'
 import { Graph } from './graph/graph.js'
 
 // https://github.com/nrn/universal-ticker
@@ -35,7 +35,7 @@ export function trouble(elem, message) {
   if (elem.innerText.match(/✖︎/)) return
   elem.innerHTML += `<button class=trouble>✖︎</button>`
   elem.querySelector('button').addEventListener('click', event => {
-    elem.outerHTML += `<span class=trouble>${message}</span>`
+    elem.outerHTML += `<span class=trouble>${asText(message)}</span>`
   })
 }
 
@@ -48,7 +48,7 @@ export function inspect(elem, key, state) {
       look = document.createElement('div')
       look.classList.add('look')
       look.dataset.key = key
-      look.innerHTML = `<font color=gray size=small>${key} ⇒</font>`
+      look.innerHTML = `<font color=gray size=small>${asText(key)} ⇒</font>`
       div.insertAdjacentElement('beforeend', look)
       look.querySelector('font').addEventListener('click', event => {
         let see = look.querySelector('.see')
@@ -85,7 +85,7 @@ export async function jfetch(url) {
 }
 
 export function status(elem, command, text) {
-  elem.innerHTML = command + `<span class=status>${text}</span>`
+  elem.innerHTML = asText(command) + `<span class=status>${asText(text)}</span>`
 }
 
 export function sourceData(elem, topic) {
@@ -183,9 +183,10 @@ export function download(string, file, mime = 'text/json') {
 }
 
 export function closeTags(html) {
-  const div = document.createElement('div')
-  div.innerHTML = html
-  return div.innerHTML
+  // a template's content is inert: nothing in it loads or runs
+  const template = document.createElement('template')
+  template.innerHTML = html
+  return template.innerHTML
 }
 
 export function reset(elem) {
@@ -198,7 +199,7 @@ export function reset(elem) {
 }
 
 export function report(elem, command, html) {
-  elem.innerHTML = command + html
+  elem.innerHTML = asText(command) + html
 }
 
 export function ago(then, now = Date.now()) {
@@ -310,7 +311,7 @@ function report_emit({ elem, command, args, state }) {
   if (!['string', 'number'].includes(type))
     return state.api.trouble(elem, `Expect state.${key} to be a string or number`)
   state.api.inspect(elem, key, state)
-  state.api.report(elem, command, `<div class=report>${value}</div>`)
+  state.api.report(elem, command, `<div class=report>${asText(value)}</div>`)
 }
 
 function source_emit({ elem, command, args, body, state }) {
@@ -594,16 +595,16 @@ function file_emit({ elem, command, args, body, state }) {
   if (!body?.length) return state.api.trouble(elem, 'FILE expects indented blocks to follow.')
   const suffix = args[0]
   const choices = assets.filter(asset => asset.file.endsWith(suffix))
-  const flag = choice => `<img width=12 src=${choices[choice].host + '/favicon.png'}>`
+  const flag = choice => `<img width=12 src="${asText(choices[choice].host + '/favicon.png')}">`
   if (!choices) return state.api.trouble(elem, `FILE expects to find an asset with "${suffix}" suffix.`)
   elem.innerHTML =
-    command +
+    asText(command) +
     `<br><div class=choices style="border:1px solid black; background-color:#f8f8f8; padding:8px;" >${choices
       .map(
         (choice, i) =>
           `<span data-choice=${i} style="cursor:pointer;">
             ${flag(i)}
-            ${choice.file} ▶
+            ${asText(choice.file)} ▶
           </span>`,
       )
       .join('<br>\n')}</div>`
@@ -966,7 +967,6 @@ async function solo_emit({ elem, command, state }) {
 }
 
 function popup_emit({ elem, args, state }) {
-  const expand = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const html = []
   switch (args[0]) {
     case 'state':
@@ -976,8 +976,8 @@ function popup_emit({ elem, args, state }) {
         if (typeof value != 'string') value = JSON.stringify(state[key], null, 2)
         html.push(
           `<details>
-            <summary>${key}</summary>
-            <pre style="white-space: pre-wrap;">${expand(value)}</pre>
+            <summary>${asText(key)}</summary>
+            <pre style="white-space: pre-wrap;">${asText(value)}</pre>
           </details>`,
         )
       }
@@ -987,7 +987,7 @@ function popup_emit({ elem, args, state }) {
         return state.api.trouble(elem, `POPUP images expects "commons" state, like from "GET" "COMMONS"`)
       const where = args[1] == 'all' ? state.commons.all : state.commons.here
       for (const item of where.items) {
-        html.push(`<span><img height=200 src=/assets/plugins/image/${item}></span>`)
+        html.push(`<span><img height=200 src="/assets/plugins/image/${asText(item)}"></span>`)
       }
       break
     default:
